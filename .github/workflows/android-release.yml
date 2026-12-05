@@ -68,6 +68,7 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: bassforge
         run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Prepare APK, checksum and update manifest
