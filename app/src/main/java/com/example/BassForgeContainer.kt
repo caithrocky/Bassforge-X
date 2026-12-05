@@ -203,7 +203,8 @@ class BassForgeContainer(context: Context) {
             internalPlayerActive = internalPlaying,
             bassState = bassDspProcessor.state.value,
             eqState = equalizerProcessor.state.value,
-            volumeState = volumeEnhancementEngine.state.value
+            volumeState = volumeEnhancementEngine.state.value,
+            protectionConfig = speakerProtectionEngine.config.value
         )
         lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
     }
@@ -267,6 +268,7 @@ class BassForgeContainer(context: Context) {
         appScope.launch {
             speakerProfileManager.saveCurrentProfileUpdate { it.copy(safeHighPassHz = cutoffHz) }
         }
+        syncExternalEffectsIfNeeded()
     }
 
     fun setSmartModes(
@@ -333,7 +335,7 @@ class BassForgeContainer(context: Context) {
 
     fun setEnhancedVolumeGain(gainDb: Float) {
         volumeEnhancementEngine.setEnhancedGainDb(gainDb)
-        scheduleProfileUpdate { it.copy(enhancedGainDb = gainDb.coerceIn(0f, 16f)) }
+        scheduleProfileUpdate { it.copy(enhancedGainDb = gainDb.coerceIn(0f, 24f)) }
         scheduleExternalEffectsSync()
     }
 
@@ -348,5 +350,6 @@ class BassForgeContainer(context: Context) {
         appScope.launch {
             speakerProfileManager.saveCurrentProfileUpdate { it.copy(protectionConfig = config) }
         }
+        syncExternalEffectsIfNeeded()
     }
 }

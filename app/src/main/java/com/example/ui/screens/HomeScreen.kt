@@ -539,7 +539,7 @@ fun HomeScreen(
                 Slider(
                     value = volumeState.enhancedGainDb,
                     onValueChange = onEnhancedGainChange,
-                    valueRange = 0f..16f,
+                    valueRange = 0f..24f,
                     colors = SliderDefaults.colors(
                         thumbColor = CyanAccent,
                         activeTrackColor = ElectricBlue,
@@ -558,7 +558,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (eqState.isEnabled) CyanAccent else TextMuted
                     )
-                    Text("+16.0 dB Max", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text("+24.0 dB Max", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                 }
             }
         }

@@ -1,12 +1,12 @@
 package com.example.domain.model
 
 enum class OutputDeviceType(val displayName: String, val recommendedHighPassHz: Float, val maxSafeBassGainDb: Float) {
-    BLUETOOTH_SPEAKER("Bluetooth Speaker", 34f, 15.5f),
-    BLUETOOTH_HEADPHONES("Bluetooth Headphones", 22f, 16.0f),
-    WIRED_HEADPHONES("Wired Headphones", 20f, 16.5f),
-    USB_AUDIO("USB DAC / Audio", 20f, 17.0f),
-    PHONE_SPEAKER("Phone Speaker", 55f, 11.5f),
-    UNKNOWN("Audio Output", 36f, 14.0f)
+    BLUETOOTH_SPEAKER("Bluetooth Speaker", 32f, 18.5f),
+    BLUETOOTH_HEADPHONES("Bluetooth Headphones", 22f, 19.0f),
+    WIRED_HEADPHONES("Wired Headphones", 20f, 19.5f),
+    USB_AUDIO("USB DAC / Audio", 20f, 20.0f),
+    PHONE_SPEAKER("Phone Speaker", 52f, 14.5f),
+    UNKNOWN("Audio Output", 34f, 17.5f)
 }
 
 data class AudioDeviceSnapshot(

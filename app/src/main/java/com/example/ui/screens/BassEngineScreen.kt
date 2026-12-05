@@ -209,7 +209,7 @@ fun BassEngineScreen(
                     ParamSlider("Low-Shelf Frequency", "${cp.shelfFreqHz.roundToInt()} Hz", cp.shelfFreqHz, 45f..150f) {
                         onUpdateCustomParams(cp.copy(shelfFreqHz = it))
                     }
-                    ParamSlider("Low-Shelf Gain", "+${String.format("%.1f", cp.shelfGainDb)} dB", cp.shelfGainDb, 0f..16f) {
+                    ParamSlider("Low-Shelf Gain", "+${String.format("%.1f", cp.shelfGainDb)} dB", cp.shelfGainDb, 0f..18f) {
                         onUpdateCustomParams(cp.copy(shelfGainDb = it))
                     }
                     ParamSlider("Kick Punch Freq", "${cp.punchFreqHz.roundToInt()} Hz", cp.punchFreqHz, 65f..180f) {

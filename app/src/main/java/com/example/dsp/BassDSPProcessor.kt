@@ -45,13 +45,14 @@ class BassDSPProcessor(
     private var smoothedIntensity = 0.75
     private var smoothedHarmonicDrive = 0.68
     private var adaptiveScale = 1.0
+    private var trackedBassLoad = 0.45
     private var harmonicDcL = 0.0
     private var harmonicDcR = 0.0
     private var dirtyCoefficients = true
 
     // Max safe bass gain cap supplied by active SpeakerProfile / OutputDeviceType
     @Volatile
-    private var deviceMaxSafeBassGainDb: Float = 15.5f
+    private var deviceMaxSafeBassGainDb: Float = 18.5f
 
     init {
         configureSampleRate(48000)
@@ -84,7 +85,7 @@ class BassDSPProcessor(
             activeProfile = BassProfile.CUSTOM_BASS,
             customParams = params.copy(
                 shelfFreqHz = params.shelfFreqHz.coerceIn(45f, 150f),
-                shelfGainDb = params.shelfGainDb.coerceIn(0f, 16f),
+                shelfGainDb = params.shelfGainDb.coerceIn(0f, 18f),
                 punchFreqHz = params.punchFreqHz.coerceIn(65f, 180f),
                 punchGainDb = params.punchGainDb.coerceIn(-3f, 10f),
                 harmonicDrive = params.harmonicDrive.coerceIn(0f, 1f),
@@ -116,7 +117,7 @@ class BassDSPProcessor(
     }
 
     fun setSafeHighPassHz(cutoffHz: Float, maxSafeGainDb: Float = deviceMaxSafeBassGainDb) {
-        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 18f)
+        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 20.5f)
         _state.value = _state.value.copy(safeHighPassHz = cutoffHz.coerceIn(20f, 140f))
         dirtyCoefficients = true
     }
@@ -132,7 +133,7 @@ class BassDSPProcessor(
         cinemaMode: Boolean,
         nightMode: Boolean
     ) {
-        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 18f)
+        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 20.5f)
         _state.value = _state.value.copy(
             isEnabled = enabled,
             activeProfile = profile,
@@ -178,19 +179,31 @@ class BassDSPProcessor(
 
         // Night mode gently reigns in sub-bass peak & boosts vocal intelligibility
         val nightScale = if (state.nightMode) 0.65 else 1.0
-        val cinemaShelfExtra = if (state.cinemaMode) 1.6 else 0.0
+        val cinemaShelfExtra = if (state.cinemaMode) 2.2 else 0.0
         val protScale = protectionEngine.getDynamicBassScale()
         val adaptScale = if (state.smartBassAdaptation) adaptiveScale else 1.0
 
         val combinedScale = intensity * nightScale * protScale * adaptScale
         val cappedShelfGain = ((rawShelfGain + cinemaShelfExtra) * combinedScale)
-            .coerceIn(0.0, (deviceMaxSafeBassGainDb * 0.88).coerceAtLeast(5.0))
-        val subWeightFreq = (effectiveHpf * 1.48).coerceIn(50.0, 88.0)
-        val subWeightGain = (cappedShelfGain * 0.24).coerceIn(0.0, 3.2)
-        val cappedPunchGain = (rawPunchGain * combinedScale).coerceIn(-3.0, 6.2)
+            .coerceIn(0.0, deviceMaxSafeBassGainDb.toDouble())
+        val subWeightFreq = (effectiveHpf * 1.48).coerceIn(48.0, 88.0)
+        val subWeightGain = (cappedShelfGain * 0.27).coerceIn(0.0, 4.6)
+        val cappedPunchGain = (rawPunchGain * combinedScale).coerceIn(-3.0, 7.6)
+
+        // Anchor vocal clarity to actual bass presence: when the bass section drops down,
+        // settle vocal presence gently backward (-0.8..0 dB) so vocals never surpass the bass!
+        val bassRichness = ((trackedBassLoad - 0.38) / 0.42).coerceIn(0.0, 1.0)
         val vocalBoost = if (state.smartVocalClarity) {
-            profile.vocalClarityBoostDb * (0.65 + 0.35 * intensity) + if (state.nightMode) 1.2 else 0.0
-        } else 0.0
+            if (bassRichness > 0.25) {
+                profile.vocalClarityBoostDb * (0.45 + 0.55 * bassRichness) * (0.6 + 0.4 * intensity) +
+                    if (state.nightMode) 0.8 else 0.0
+            } else {
+                -0.8 * (1.0 - bassRichness * 3.0).coerceIn(0.0, 1.0) + if (state.nightMode) 0.6 else 0.0
+            }
+        } else {
+            -0.6 * (1.0 - bassRichness).coerceIn(0.0, 1.0)
+        }
+        val effectiveMudCut = baseMudCut * intensity * (0.45 + 0.55 * bassRichness)
 
         return EffectiveDspParams(
             hpfHz = effectiveHpf.toDouble(),
@@ -200,9 +213,9 @@ class BassDSPProcessor(
             subWeightGainDb = subWeightGain,
             punchFreqHz = basePunchFreq.toDouble(),
             punchGainDb = cappedPunchGain,
-            mudCutDb = baseMudCut * intensity,
+            mudCutDb = effectiveMudCut,
             vocalBoostDb = vocalBoost,
-            harmonicDrive = (rawHarmonic * combinedScale).coerceIn(0.0, 0.90)
+            harmonicDrive = (rawHarmonic * combinedScale).coerceIn(0.0, 0.95)
         )
     }
 
@@ -212,12 +225,12 @@ class BassDSPProcessor(
         // Butterworth maximally flat Q=0.7071 shelf avoids boxy peaking & ringing
         lowShelf.configure(BiquadType.LOW_SHELF, eff.shelfFreqHz, sr, q = 0.7071, gainDb = eff.shelfGainDb, smoothTransition = true)
         subWeightPeak.configure(BiquadType.PEAKING, eff.subWeightFreqHz, sr, q = 0.72, gainDb = eff.subWeightGainDb, smoothTransition = true)
-        punchPeak.configure(BiquadType.PEAKING, eff.punchFreqHz, sr, q = 0.92, gainDb = eff.punchGainDb, smoothTransition = true)
+        punchPeak.configure(BiquadType.PEAKING, eff.punchFreqHz, sr, q = 0.90, gainDb = eff.punchGainDb, smoothTransition = true)
         mudCut.configure(BiquadType.PEAKING, 265.0, sr, q = 1.15, gainDb = eff.mudCutDb, smoothTransition = true)
-        vocalClarity.configure(BiquadType.PEAKING, 3150.0, sr, q = 0.90, gainDb = eff.vocalBoostDb, smoothTransition = true)
-        subExtractLp.configure(BiquadType.LOW_PASS, 100.0, sr, q = 0.7071, smoothTransition = true)
+        vocalClarity.configure(BiquadType.PEAKING, 3050.0, sr, q = 0.85, gainDb = eff.vocalBoostDb, smoothTransition = true)
+        subExtractLp.configure(BiquadType.LOW_PASS, 105.0, sr, q = 0.7071, smoothTransition = true)
         harmonicHp.configure(BiquadType.HIGH_PASS, (eff.hpfHz * 1.25).coerceAtLeast(48.0), sr, q = 0.7071, smoothTransition = true)
-        harmonicLp.configure(BiquadType.LOW_PASS, 165.0, sr, q = 0.7071, smoothTransition = true)
+        harmonicLp.configure(BiquadType.LOW_PASS, 160.0, sr, q = 0.7071, smoothTransition = true)
         dirtyCoefficients = false
     }
 
@@ -229,7 +242,15 @@ class BassDSPProcessor(
             return
         }
 
-        // Smart Bass Adaptation gently analyzes incoming signal energy without pumping
+        // Track incoming overall RMS and active low-frequency proportion so sparse/vocal-only
+        // passages automatically lift bass presence and prevent vocals from jumping ahead.
+        val currentBassLoad = protectionEngine.telemetry.value.bassEnergyLoad.toDouble().coerceIn(0.0, 1.0)
+        val prevLoad = trackedBassLoad
+        trackedBassLoad = 0.78 * trackedBassLoad + 0.22 * currentBassLoad
+        if (abs(trackedBassLoad - prevLoad) > 0.03) {
+            dirtyCoefficients = true
+        }
+
         if (st.smartBassAdaptation) {
             var sumSq = 0.0
             for (i in 0 until frameCount) {
@@ -238,9 +259,9 @@ class BassDSPProcessor(
             }
             val rms = sqrt(sumSq / frameCount)
             val targetAdapt = when {
-                rms < 0.12 -> 1.12 // Quiet / thin track gets fuller bass contour
-                rms > 0.48 -> 0.95 // Extremely dense mastered bass stays controlled
-                else -> 1.03
+                rms < 0.14 || trackedBassLoad < 0.42 -> 1.22 // Sparse/low-bass sections get deeper adaptive weight
+                rms > 0.50 && trackedBassLoad > 0.78 -> 0.96 // Ultra-heavy bass drops stay round and controlled
+                else -> 1.06
             }
             val prevScale = adaptiveScale
             adaptiveScale = 0.985 * adaptiveScale + 0.015 * targetAdapt
@@ -282,24 +303,24 @@ class BassDSPProcessor(
             var outL = subsonicHpf.processLeft(dryL)
             var outR = subsonicHpf.processRight(dryR)
 
-            // 2. Ultra-clean, band-limited 2nd-harmonic sub warmth (strictly <= 165 Hz, zero fuzz)
+            // 2. Ultra-clean, band-limited 2nd-harmonic sub warmth (strictly <= 160 Hz, zero fuzz)
             if (smoothedHarmonicDrive > 0.02) {
-                val subL = subExtractLp.processLeft(dryL).coerceIn(-0.85, 0.85)
-                val subR = subExtractLp.processRight(dryR).coerceIn(-0.85, 0.85)
+                val subL = subExtractLp.processLeft(dryL).coerceIn(-0.88, 0.88)
+                val subR = subExtractLp.processRight(dryR).coerceIn(-0.88, 0.88)
 
                 // Pure 2nd-order even warmth (zero hard tanh square-wave clipping)
-                val shapedL = 0.24 * subL * subL
-                val shapedR = 0.24 * subR * subR
+                val shapedL = 0.30 * subL * subL
+                val shapedR = 0.30 * subR * subR
 
                 // Strip DC from quadratic 2nd-harmonic term
                 harmonicDcL = 0.997 * harmonicDcL + 0.003 * shapedL
                 harmonicDcR = 0.997 * harmonicDcR + 0.003 * shapedR
 
-                // Strict bandpass (48 Hz .. 165 Hz) blocks any high-frequency scratch/buzz
+                // Strict bandpass (48 Hz .. 160 Hz) blocks any high-frequency scratch/buzz
                 val harmL = harmonicLp.processLeft(harmonicHp.processLeft(shapedL - harmonicDcL))
                 val harmR = harmonicLp.processRight(harmonicHp.processRight(shapedR - harmonicDcR))
 
-                val blend = smoothedHarmonicDrive * 0.16
+                val blend = smoothedHarmonicDrive * 0.25
                 outL += harmL * blend
                 outR += harmR * blend
             }
@@ -341,9 +362,9 @@ class BassDSPProcessor(
         val hpf = BiquadFilter().apply { configure(BiquadType.HIGH_PASS, eff.hpfHz, sampleRate, 0.7071) }
         val shelf = BiquadFilter().apply { configure(BiquadType.LOW_SHELF, eff.shelfFreqHz, sampleRate, 0.7071, eff.shelfGainDb) }
         val subWeight = BiquadFilter().apply { configure(BiquadType.PEAKING, eff.subWeightFreqHz, sampleRate, 0.72, eff.subWeightGainDb) }
-        val punch = BiquadFilter().apply { configure(BiquadType.PEAKING, eff.punchFreqHz, sampleRate, 0.92, eff.punchGainDb) }
+        val punch = BiquadFilter().apply { configure(BiquadType.PEAKING, eff.punchFreqHz, sampleRate, 0.90, eff.punchGainDb) }
         val mud = BiquadFilter().apply { configure(BiquadType.PEAKING, 265.0, sampleRate, 1.15, eff.mudCutDb) }
-        val vocal = BiquadFilter().apply { configure(BiquadType.PEAKING, 3150.0, sampleRate, 0.90, eff.vocalBoostDb) }
+        val vocal = BiquadFilter().apply { configure(BiquadType.PEAKING, 3050.0, sampleRate, 0.85, eff.vocalBoostDb) }
 
         return hpf.magnitudeDbAt(freqHz, sampleRate) +
             shelf.magnitudeDbAt(freqHz, sampleRate) +

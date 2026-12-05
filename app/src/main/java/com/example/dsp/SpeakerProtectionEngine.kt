@@ -273,14 +273,13 @@ class SpeakerProtectionEngine {
         val bassRatio = (avgBassRms / avgTotalRms).coerceIn(0.0, 1.0)
         bassRmsAccumulator = 0.85 * bassRmsAccumulator + 0.15 * bassRatio
 
-        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio || minTotalGain < 0.50) {
+        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio) {
             val excess = max(0.0, bassRmsAccumulator - cfg.bassEnergyLimitRatio)
-            val limitTrim = if (minTotalGain < 0.50) (0.50 - minTotalGain) * 0.40 else 0.0
-            (1.0 - excess * 0.80 - limitTrim).coerceIn(0.78, 1.0)
+            (1.0 - excess * 0.65).coerceIn(0.86, 1.0)
         } else {
             1.0
         }
-        bassEnergyScale = 0.90 * bassEnergyScale + 0.10 * targetBassScale
+        bassEnergyScale = 0.92 * bassEnergyScale + 0.08 * targetBassScale
 
         if (bufferClipEvents > 6) {
             clipCounter += 1
