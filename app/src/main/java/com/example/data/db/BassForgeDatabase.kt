@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "speaker_profiles")
@@ -101,7 +103,7 @@ interface MusicLibraryDao {
 
 @Database(
     entities = [SpeakerProfileEntity::class, LocalTrackEntity::class, PlaylistEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class BassForgeDatabase : RoomDatabase() {
@@ -112,13 +114,36 @@ abstract class BassForgeDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: BassForgeDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    UPDATE speaker_profiles
+                    SET safeHighPassHz = CASE
+                        WHEN deviceTypeName = 'PHONE_SPEAKER' AND safeHighPassHz >= 100.0 THEN 55.0
+                        WHEN deviceTypeName = 'BLUETOOTH_SPEAKER' AND safeHighPassHz >= 50.0 THEN 34.0
+                        ELSE safeHighPassHz
+                    END,
+                    enhancedGainDb = CASE WHEN enhancedGainDb < 4.5 THEN 5.0 ELSE enhancedGainDb END,
+                    bassIntensityPercent = CASE WHEN bassIntensityPercent < 70 THEN 75 ELSE bassIntensityPercent END,
+                    limiterCeilingDb = -0.4,
+                    compressionRatio = CASE WHEN compressionRatio > 2.8 THEN 2.4 ELSE compressionRatio END,
+                    bassEnergyLimitRatio = CASE WHEN bassEnergyLimitRatio < 0.78 THEN 0.85 ELSE bassEnergyLimitRatio END
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): BassForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     BassForgeDatabase::class.java,
                     "bassforge_x.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

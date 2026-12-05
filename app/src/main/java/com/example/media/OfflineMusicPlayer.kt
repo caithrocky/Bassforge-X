@@ -511,9 +511,10 @@ class OfflineMusicPlayer(
         bassDspProcessor.resetFilterStates()
         equalizerProcessor.configureSampleRate(sampleRate)
         equalizerProcessor.resetFilterStates()
+        volumeEngine.configureSampleRate(sampleRate)
+        volumeEngine.resetState()
         protectionEngine.configureSampleRate(sampleRate)
         protectionEngine.resetState()
-        volumeEngine.resetState()
     }
 
     private fun createStereoAudioTrack(sampleRate: Int): AudioTrack {

@@ -96,6 +96,7 @@ fun HomeScreen(
     visualizerFrame: VisualizerFrame,
     externalMediaState: ExternalMediaSessionState,
     internalPlayerState: InternalPlayerState,
+    localTrackCount: Int,
     onToggleBass: (Boolean) -> Unit,
     onBassIntensityChange: (Int) -> Unit,
     onEnhancedGainChange: (Float) -> Unit,
@@ -369,10 +370,11 @@ fun HomeScreen(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = ObsidianBlack,
-                        border = BorderStroke(1.dp, CardBorder)
+                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.55f)),
+                        modifier = Modifier.clickable { onNavigateToPlayer() }
                     ) {
                         Text(
-                            text = if (useInternal) "BASSFORGE DSP" else externalMediaState.appName,
+                            text = if (localTrackCount > 0) "LOCAL SONGS ($localTrackCount)" else "PICK LOCAL SONG",
                             style = MaterialTheme.typography.labelSmall,
                             color = CyanAccent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -537,7 +539,7 @@ fun HomeScreen(
                 Slider(
                     value = volumeState.enhancedGainDb,
                     onValueChange = onEnhancedGainChange,
-                    valueRange = 0f..10f,
+                    valueRange = 0f..16f,
                     colors = SliderDefaults.colors(
                         thumbColor = CyanAccent,
                         activeTrackColor = ElectricBlue,
@@ -556,7 +558,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (eqState.isEnabled) CyanAccent else TextMuted
                     )
-                    Text("+10.0 dB Max", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text("+16.0 dB Max", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                 }
             }
         }

@@ -24,7 +24,9 @@ import com.example.media.BassMediaSessionManager
 import com.example.media.OfflineMusicPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -66,6 +68,9 @@ class BassForgeContainer(context: Context) {
     )
 
     private var initialized = false
+    private var profileSaveJob: Job? = null
+    private var externalSyncJob: Job? = null
+    private var lastExternalSyncMs: Long = 0L
 
     fun initializeEngines() {
         if (initialized) return
@@ -200,6 +205,28 @@ class BassForgeContainer(context: Context) {
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value
         )
+        lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun scheduleExternalEffectsSync() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastExternalSyncMs >= 45L) {
+            externalSyncJob?.cancel()
+            syncExternalEffectsIfNeeded()
+        } else if (externalSyncJob?.isActive != true) {
+            externalSyncJob = appScope.launch {
+                delay(45L)
+                syncExternalEffectsIfNeeded()
+            }
+        }
+    }
+
+    private fun scheduleProfileUpdate(transform: (SpeakerProfile) -> SpeakerProfile) {
+        profileSaveJob?.cancel()
+        profileSaveJob = appScope.launch {
+            delay(280L)
+            speakerProfileManager.saveCurrentProfileUpdate(transform)
+        }
     }
 
     fun toggleBassEnabled(enabled: Boolean) {
@@ -221,10 +248,8 @@ class BassForgeContainer(context: Context) {
 
     fun setBassIntensity(percent: Int) {
         bassDspProcessor.setIntensityPercent(percent)
-        appScope.launch {
-            speakerProfileManager.saveCurrentProfileUpdate { it.copy(bassIntensityPercent = percent.coerceIn(0, 100)) }
-        }
-        syncExternalEffectsIfNeeded()
+        scheduleProfileUpdate { it.copy(bassIntensityPercent = percent.coerceIn(0, 100)) }
+        scheduleExternalEffectsSync()
     }
 
     fun updateCustomBassParams(params: CustomBassParams) {
@@ -300,28 +325,22 @@ class BassForgeContainer(context: Context) {
     fun setEqBandGain(index: Int, gainDb: Float) {
         equalizerProcessor.setBandGain(index, gainDb)
         val state = equalizerProcessor.state.value
-        appScope.launch {
-            speakerProfileManager.saveCurrentProfileUpdate {
-                it.copy(eqPreset = EqPreset.CUSTOM, eqGainsDb = state.bandGainsDb)
-            }
+        scheduleProfileUpdate {
+            it.copy(eqPreset = EqPreset.CUSTOM, eqGainsDb = state.bandGainsDb)
         }
-        syncExternalEffectsIfNeeded()
+        scheduleExternalEffectsSync()
     }
 
     fun setEnhancedVolumeGain(gainDb: Float) {
         volumeEnhancementEngine.setEnhancedGainDb(gainDb)
-        appScope.launch {
-            speakerProfileManager.saveCurrentProfileUpdate { it.copy(enhancedGainDb = gainDb.coerceIn(0f, 10f)) }
-        }
-        syncExternalEffectsIfNeeded()
+        scheduleProfileUpdate { it.copy(enhancedGainDb = gainDb.coerceIn(0f, 16f)) }
+        scheduleExternalEffectsSync()
     }
 
     fun setNormalGainPercent(percent: Int) {
         volumeEnhancementEngine.setNormalGainPercent(percent)
-        appScope.launch {
-            speakerProfileManager.saveCurrentProfileUpdate { it.copy(normalGainPercent = percent.coerceIn(0, 100)) }
-        }
-        syncExternalEffectsIfNeeded()
+        scheduleProfileUpdate { it.copy(normalGainPercent = percent.coerceIn(0, 100)) }
+        scheduleExternalEffectsSync()
     }
 
     fun updateProtectionConfig(config: ProtectionConfig) {

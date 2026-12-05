@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -27,30 +29,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +79,7 @@ import com.example.R
 import com.example.domain.model.InternalPlayerState
 import com.example.domain.model.LocalTrack
 import com.example.domain.model.PlaylistItem
+import com.example.media.LibraryScanState
 import com.example.ui.components.BassForgePanel
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CyanAccent
@@ -85,9 +96,14 @@ fun MusicPlayerScreen(
     playerState: InternalPlayerState,
     tracks: List<LocalTrack>,
     playlists: List<PlaylistItem>,
+    scanState: LibraryScanState,
+    shouldAutoPromptPermission: Boolean,
+    onMarkPermissionPrompted: () -> Unit,
+    onScanDeviceAudio: () -> Unit,
     onImportFiles: (List<Uri>) -> Unit,
     onImportFolder: (Uri) -> Unit,
-    onPlayTrack: (LocalTrack) -> Unit,
+    onPlayTrack: (LocalTrack, List<LocalTrack>) -> Unit,
+    onPlayAll: (List<LocalTrack>) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -97,6 +113,27 @@ fun MusicPlayerScreen(
     onPlayPlaylist: (PlaylistItem) -> Unit,
     onDeletePlaylist: (Long) -> Unit
 ) {
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onScanDeviceAudio()
+        }
+    }
+
+    LaunchedEffect(scanState.hasAudioPermission, shouldAutoPromptPermission) {
+        if (scanState.hasAudioPermission) {
+            if (!scanState.hasScannedOnce && !scanState.isScanning) {
+                onScanDeviceAudio()
+            }
+        } else if (shouldAutoPromptPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onMarkPermissionPrompted()
+            runCatching {
+                audioPermLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+            }
+        }
+    }
+
     val filesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -110,6 +147,17 @@ fun MusicPlayerScreen(
     }
 
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredTracks = remember(tracks, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) tracks
+        else tracks.filter {
+            it.title.lowercase().contains(q) ||
+                it.artist.lowercase().contains(q) ||
+                it.album.lowercase().contains(q)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -161,7 +209,7 @@ fun MusicPlayerScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = playerState.currentTrack?.title ?: "Select a local audio file",
+                            text = playerState.currentTrack?.title ?: "Select a song below to play",
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary,
                             maxLines = 1,
@@ -247,35 +295,32 @@ fun MusicPlayerScreen(
             }
         }
 
-        // Storage Access Framework Import Bar (Zero broad permissions!)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { filesLauncher.launch(arrayOf("audio/*")) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("import_audio_files_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Audio Files")
-                }
-
-                OutlinedButton(
-                    onClick = { folderLauncher.launch(null) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("import_audio_folder_button")
-                ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = CyanAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Folder", color = TextPrimary)
+        // Automatic Local Audio Permission Banner (if not yet granted on Android 13+)
+        if (!scanState.hasAudioPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            item {
+                BassForgePanel(highlighted = true) {
+                    Text("AUTO-DETECT LOCAL MUSIC", style = MaterialTheme.typography.labelLarge, color = CyanAccent)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Allow audio-only library access so BASSFORGE X automatically finds all songs, beats, and audio files on your phone—play any track right here without switching apps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            runCatching { audioPermLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO) }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("grant_audio_scan_button")
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Allow & Scan All Local Audio")
+                    }
                 }
             }
         }
@@ -301,7 +346,7 @@ fun MusicPlayerScreen(
 
                 if (playlists.isEmpty()) {
                     Text(
-                        text = if (tracks.isEmpty()) "Import local audio files first to build playlists." else "Tap 'New Playlist' to organize your offline library.",
+                        text = if (tracks.isEmpty()) "Scan or import local audio files to build playlists." else "Tap 'New Playlist' to organize your offline library.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
@@ -335,22 +380,102 @@ fun MusicPlayerScreen(
             }
         }
 
-        // Local Tracks Library
+        // Local Audio Library Header + Play All + Rescan + Search
         item {
-            Text(
-                text = "LOCAL AUDIO LIBRARY (${tracks.size})",
-                style = MaterialTheme.typography.labelLarge,
-                color = TextSecondary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LOCAL AUDIO LIBRARY (${filteredTracks.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (filteredTracks.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = { onPlayAll(filteredTracks) },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = ElectricBlue.copy(alpha = 0.22f),
+                                contentColor = CyanAccent
+                            ),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("play_all_local_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play All", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (scanState.hasAudioPermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                onScanDeviceAudio()
+                            } else {
+                                runCatching { audioPermLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO) }
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("rescan_local_audio_button")
+                    ) {
+                        if (scanState.isScanning) {
+                            CircularProgressIndicator(
+                                color = CyanAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local audio files", tint = CyanAccent)
+                        }
+                    }
+                }
+            }
+
+            if (tracks.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search songs, artists, or albums...", color = TextMuted) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search", tint = CyanAccent) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search", tint = TextMuted)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ElectricBlue,
+                        unfocusedBorderColor = CardBorder,
+                        focusedContainerColor = ElevatedPanel,
+                        unfocusedContainerColor = ElevatedPanel,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_audio_search_input")
+                )
+            }
         }
 
-        if (tracks.isEmpty()) {
+        if (filteredTracks.isEmpty()) {
             item {
                 BassForgePanel {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 20.dp),
+                            .padding(vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
@@ -360,10 +485,18 @@ fun MusicPlayerScreen(
                             modifier = Modifier.size(42.dp)
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("No Local Tracks Added Yet", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            text = if (tracks.isEmpty()) "No Local Audio Files Found Yet" else "No Matching Songs",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Tap 'Add Audio Files' or 'Add Folder' above to load MP3, FLAC, AAC, WAV, or OGG files via Android Storage Access Framework.",
+                            text = if (tracks.isEmpty()) {
+                                "Tap 'Rescan' above or use 'Add Audio Files' / 'Add Folder' below to load MP3, FLAC, AAC, WAV, or OGG files."
+                            } else {
+                                "Try a different song or artist name."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
@@ -371,15 +504,15 @@ fun MusicPlayerScreen(
                 }
             }
         } else {
-            items(tracks, key = { "track_${it.uriString}" }) { track ->
+            items(filteredTracks, key = { "track_${it.uriString}" }) { track ->
                 val active = playerState.currentTrack?.uriString == track.uriString
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (active) ElectricBlue.copy(alpha = 0.14f) else ElevatedPanel,
+                    color = if (active) ElectricBlue.copy(alpha = 0.16f) else ElevatedPanel,
                     border = BorderStroke(1.dp, if (active) ElectricBlue else CardBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPlayTrack(track) }
+                        .clickable { onPlayTrack(track, filteredTracks) }
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -387,13 +520,13 @@ fun MusicPlayerScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianBlack),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Rounded.MusicNote,
+                                imageVector = if (active) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
                                 contentDescription = null,
                                 tint = if (active) CyanAccent else ElectricBlue
                             )
@@ -408,7 +541,7 @@ fun MusicPlayerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${track.artist} • ${formatDurationMs(track.durationMs)}",
+                                text = "${track.artist} • ${track.album} • ${formatDurationMs(track.durationMs)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 maxLines = 1,
@@ -419,6 +552,38 @@ fun MusicPlayerScreen(
                             Icon(Icons.Rounded.Delete, contentDescription = "Remove track", tint = TextMuted)
                         }
                     }
+                }
+            }
+        }
+
+        // Optional Manual SAF Import (for custom folders / USB / SD storage)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { filesLauncher.launch(arrayOf("audio/*")) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("import_audio_files_button")
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CyanAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Files", color = TextPrimary)
+                }
+
+                OutlinedButton(
+                    onClick = { folderLauncher.launch(null) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("import_audio_folder_button")
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = CyanAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Folder", color = TextPrimary)
                 }
             }
         }

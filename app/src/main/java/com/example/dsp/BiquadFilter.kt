@@ -26,6 +26,15 @@ class BiquadFilter {
     private var a1 = 0.0
     private var a2 = 0.0
 
+    private var targetB0 = 1.0
+    private var targetB1 = 0.0
+    private var targetB2 = 0.0
+    private var targetA1 = 0.0
+    private var targetA2 = 0.0
+
+    private var hasInitializedCoeffs = false
+    private var coeffRampAlpha = 0.0025
+
     // Stereo filter state (Left & Right)
     private var z1L = 0.0
     private var z2L = 0.0
@@ -43,7 +52,8 @@ class BiquadFilter {
         freqHz: Double,
         sampleRateHz: Double,
         q: Double = 0.70710678,
-        gainDb: Double = 0.0
+        gainDb: Double = 0.0,
+        smoothTransition: Boolean = false
     ) {
         val sr = max(8000.0, sampleRateHz)
         val clampedFreq = freqHz.coerceIn(10.0, sr * 0.45)
@@ -54,6 +64,8 @@ class BiquadFilter {
         currentQ = safeQ
         currentGainDb = gainDb
         currentSampleRate = sr
+        // ~18ms time constant for glitch-free coefficient transition
+        coeffRampAlpha = 1.0 - kotlin.math.exp(-1.0 / (sr * 0.018))
 
         val w0 = 2.0 * PI * clampedFreq / sr
         val cosW0 = cos(w0)
@@ -105,11 +117,28 @@ class BiquadFilter {
         }
 
         val invA0 = 1.0 / na0
-        b0 = nb0 * invA0
-        b1 = nb1 * invA0
-        b2 = nb2 * invA0
-        a1 = na1 * invA0
-        a2 = na2 * invA0
+        targetB0 = nb0 * invA0
+        targetB1 = nb1 * invA0
+        targetB2 = nb2 * invA0
+        targetA1 = na1 * invA0
+        targetA2 = na2 * invA0
+
+        if (!smoothTransition || !hasInitializedCoeffs) {
+            b0 = targetB0
+            b1 = targetB1
+            b2 = targetB2
+            a1 = targetA1
+            a2 = targetA2
+            hasInitializedCoeffs = true
+        }
+    }
+
+    fun stepCoefficientRamp() {
+        b0 += coeffRampAlpha * (targetB0 - b0)
+        b1 += coeffRampAlpha * (targetB1 - b1)
+        b2 += coeffRampAlpha * (targetB2 - b2)
+        a1 += coeffRampAlpha * (targetA1 - a1)
+        a2 += coeffRampAlpha * (targetA2 - a2)
     }
 
     fun processLeft(input: Double): Double {
@@ -131,6 +160,7 @@ class BiquadFilter {
         z2L = 0.0
         z1R = 0.0
         z2R = 0.0
+        hasInitializedCoeffs = false
     }
 
     /**

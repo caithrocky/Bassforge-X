@@ -427,7 +427,7 @@ fun FrequencyResponseGraph(
                 color = TextPrimary
             )
             Text(
-                text = "HPF ${safeHighPassHz.roundToInt()} Hz • ±15 dB",
+                text = "HPF ${safeHighPassHz.roundToInt()} Hz • ±20 dB",
                 style = MaterialTheme.typography.labelSmall,
                 color = CyanAccent
             )
@@ -442,10 +442,10 @@ fun FrequencyResponseGraph(
                 .background(ObsidianBlack)
         ) {
             val midY = size.height / 2f
-            val dbRange = 16f
+            val dbRange = 20f
 
-            // Grid lines (0dB, +8dB, -8dB)
-            listOf(0f, 8f, -8f).forEach { db ->
+            // Grid lines (0dB, +10dB, -10dB)
+            listOf(0f, 10f, -10f).forEach { db ->
                 val y = midY - (db / dbRange) * (size.height * 0.45f)
                 drawLine(
                     color = if (db == 0f) CardBorder else CardBorder.copy(alpha = 0.4f),

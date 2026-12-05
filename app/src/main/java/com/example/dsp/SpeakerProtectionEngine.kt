@@ -49,6 +49,7 @@ class SpeakerProtectionEngine {
     private var sampleRate = 48000
     private var dcCoeff = 0.995
     private var lpAlpha = 0.02
+    private var rmsAlpha = 0.0006
     private var compAttackCoeff = 0.9
     private var compReleaseCoeff = 0.999
     private var limAttackCoeff = 0.5
@@ -63,10 +64,11 @@ class SpeakerProtectionEngine {
         sampleRate = sr
         dcCoeff = exp(-2.0 * Math.PI * 10.0 / sr) // 10Hz DC blocker
         lpAlpha = 1.0 - exp(-2.0 * Math.PI * 130.0 / sr)
-        compAttackCoeff = exp(-1.0 / (sr * 0.008))  // 8 ms attack
-        compReleaseCoeff = exp(-1.0 / (sr * 0.140)) // 140 ms smooth release
-        limAttackCoeff = exp(-1.0 / (sr * 0.0005))  // 0.5 ms fast limiter attack
-        limReleaseCoeff = exp(-1.0 / (sr * 0.090))  // 90 ms recovery
+        rmsAlpha = 1.0 - exp(-1.0 / (sr * 0.035))     // 35 ms RMS prevents bass wave ripple distortion
+        compAttackCoeff = exp(-1.0 / (sr * 0.015))    // 15 ms smooth attack
+        compReleaseCoeff = exp(-1.0 / (sr * 0.160))   // 160 ms smooth release
+        limAttackCoeff = exp(-1.0 / (sr * 0.0012))    // 1.2 ms clean limiter attack
+        limReleaseCoeff = exp(-1.0 / (sr * 0.100))    // 100 ms smooth recovery
     }
 
     fun updateConfig(newConfig: ProtectionConfig) {
@@ -109,7 +111,7 @@ class SpeakerProtectionEngine {
         if (frameCount <= 0) return
         val cfg = _config.value
         val ceilingLinear = 10.0.pow(cfg.limiterCeilingDb / 20.0)
-        val compThreshold = ceilingLinear * 0.56 // ~-5 dB below ceiling
+        val compThreshold = ceilingLinear * 0.80 // ~-1.9 dB below ceiling preserves punch
         val ratio = cfg.compressionRatio.toDouble()
 
         var maxInputPeak = 1e-6
@@ -149,8 +151,8 @@ class SpeakerProtectionEngine {
             totalSq += instSq
             bassSq += instBassSq
 
-            // 3. Soft-knee RMS Dynamic Compressor
-            rmsAccumulator = 0.995 * rmsAccumulator + 0.005 * instSq
+            // 3. Soft-knee RMS Dynamic Compressor (35ms RMS avoids bass-cycle ripple buzz)
+            rmsAccumulator += rmsAlpha * (instSq - rmsAccumulator)
             val rms = sqrt(rmsAccumulator)
             val targetCompGain = if (rms > compThreshold) {
                 val overDb = 20.0 * log10(rms / compThreshold)
@@ -209,9 +211,10 @@ class SpeakerProtectionEngine {
         val bassRatio = (avgBassRms / avgTotalRms).coerceIn(0.0, 1.0)
         bassRmsAccumulator = 0.7 * bassRmsAccumulator + 0.3 * bassRatio
 
-        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio || minTotalGain < 0.78) {
+        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio || minTotalGain < 0.55) {
             val excess = max(0.0, bassRmsAccumulator - cfg.bassEnergyLimitRatio)
-            (1.0 - excess * 1.35).coerceIn(0.45, 1.0)
+            val limitTrim = if (minTotalGain < 0.55) (0.55 - minTotalGain) * 0.45 else 0.0
+            (1.0 - excess * 0.90 - limitTrim).coerceIn(0.75, 1.0)
         } else {
             1.0
         }

@@ -23,12 +23,21 @@ class VolumeEnhancementEngine(context: Context) {
     private val _state = MutableStateFlow(VolumeEngineState())
     val state: StateFlow<VolumeEngineState> = _state.asStateFlow()
 
+    private var sampleRateHz = 48000
+    private var gainAlpha = 0.0006
     private var smoothedGainLinear = 1.0
     private var agcGain = 1.0
-    private var rmsEnvelope = 0.1
+    private var rmsEnvelope = 0.16
 
     init {
+        configureSampleRate(48000)
         refreshSystemVolume()
+    }
+
+    fun configureSampleRate(rateHz: Int) {
+        sampleRateHz = max(8000, rateHz)
+        // ~35 ms smooth exponential ramp eliminates any slider zipper/scratch noise
+        gainAlpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRateHz * 0.035))
     }
 
     fun refreshSystemVolume() {
@@ -45,7 +54,7 @@ class VolumeEnhancementEngine(context: Context) {
     }
 
     fun setEnhancedGainDb(gainDb: Float) {
-        _state.value = _state.value.copy(enhancedGainDb = gainDb.coerceIn(0f, 10f))
+        _state.value = _state.value.copy(enhancedGainDb = gainDb.coerceIn(0f, 16f))
     }
 
     fun setDynamicLoudness(enabled: Boolean) {
@@ -63,14 +72,14 @@ class VolumeEnhancementEngine(context: Context) {
     fun applyProfileSettings(normalGainPercent: Int, enhancedGainDb: Float) {
         _state.value = _state.value.copy(
             normalGainPercent = normalGainPercent.coerceIn(0, 100),
-            enhancedGainDb = enhancedGainDb.coerceIn(0f, 10f)
+            enhancedGainDb = enhancedGainDb.coerceIn(0f, 16f)
         )
     }
 
     fun resetState() {
         smoothedGainLinear = 1.0
         agcGain = 1.0
-        rmsEnvelope = 0.1
+        rmsEnvelope = 0.16
     }
 
     /**
@@ -89,39 +98,40 @@ class VolumeEnhancementEngine(context: Context) {
             sumSq += 0.5 * (left[i] * left[i] + right[i] * right[i])
         }
         val bufferRms = sqrt(sumSq / frameCount)
-        rmsEnvelope = 0.92 * rmsEnvelope + 0.08 * bufferRms
+        rmsEnvelope = 0.94 * rmsEnvelope + 0.06 * bufferRms
 
-        // Auto Level Balancing (gentle upward/downward leveling toward target RMS 0.18)
+        // Auto Level Balancing (lifts quiet tracks toward target RMS 0.36 without cutting loud tracks)
         val targetAgc = if (st.autoLevelBalanceEnabled && rmsEnvelope > 0.004) {
-            (0.18 / rmsEnvelope).coerceIn(0.75, 1.45)
+            (0.36 / rmsEnvelope).coerceIn(0.95, 1.90)
         } else {
             1.0
         }
-        agcGain = 0.94 * agcGain + 0.06 * targetAgc
+        agcGain = 0.96 * agcGain + 0.04 * targetAgc
 
-        // Dynamic Loudness boost: lifts perceived fullness more at lower signal levels / lower system volume
+        // Dynamic Loudness boost: lifts perceived fullness and loudness contour
         val systemRatio = st.systemVolumeCurrent.toDouble() / max(1, st.systemVolumeMax).toDouble()
         val loudnessFactor = if (st.dynamicLoudnessEnabled) {
-            val lowVolExtraDb = (1.0 - systemRatio) * 2.5
-            val quietPassageExtraDb = if (rmsEnvelope < 0.12) (0.12 - rmsEnvelope) * 12.0 else 0.0
-            10.0.pow(((lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 3.5)) / 20.0)
+            val baseContourDb = 1.4
+            val lowVolExtraDb = (1.0 - systemRatio) * 3.2
+            val quietPassageExtraDb = if (rmsEnvelope < 0.22) (0.22 - rmsEnvelope) * 14.0 else 0.0
+            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 5.2)) / 20.0)
         } else {
             1.0
         }
 
-        // Adjustable upward/soft compression
+        // Adjustable upward/soft density compression
         val compAmount = st.compressionAmount.toDouble()
 
         val targetTotalGain = normalLinear * enhancedLinear * agcGain * loudnessFactor
         for (i in 0 until frameCount) {
-            smoothedGainLinear = 0.996 * smoothedGainLinear + 0.004 * targetTotalGain
+            smoothedGainLinear += gainAlpha * (targetTotalGain - smoothedGainLinear)
             var l = left[i] * smoothedGainLinear
             var r = right[i] * smoothedGainLinear
 
             if (compAmount > 0.02) {
-                val boost = 1.0 + compAmount * 0.45
-                l = (l * boost) / (1.0 + compAmount * 0.45 * kotlin.math.abs(l))
-                r = (r * boost) / (1.0 + compAmount * 0.45 * kotlin.math.abs(r))
+                val boost = 1.0 + compAmount * 0.65
+                l = (l * boost) / (1.0 + compAmount * 0.65 * kotlin.math.abs(l))
+                r = (r * boost) / (1.0 + compAmount * 0.65 * kotlin.math.abs(r))
             }
 
             left[i] = l
@@ -129,8 +139,8 @@ class VolumeEnhancementEngine(context: Context) {
         }
 
         val gainDb = (20.0 * log10(max(1e-4, smoothedGainLinear))).toFloat()
-        if (kotlin.math.abs(gainDb - st.effectiveOutputHeadroomDb) > 0.25f) {
-            _state.value = st.copy(effectiveOutputHeadroomDb = gainDb)
+        if (kotlin.math.abs(gainDb - st.effectiveOutputHeadroomDb) > 0.35f) {
+            _state.value = _state.value.copy(effectiveOutputHeadroomDb = gainDb)
         }
     }
 }

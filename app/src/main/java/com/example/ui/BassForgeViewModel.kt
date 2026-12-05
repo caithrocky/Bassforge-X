@@ -19,10 +19,14 @@ import com.example.domain.model.LocalTrack
 import com.example.domain.model.PlaylistItem
 import com.example.domain.model.ProtectionConfig
 import com.example.domain.model.SpeakerProfile
+import com.example.media.LibraryScanState
+import com.example.media.LocalAudioScanner
 import com.example.service.BassForgeAudioService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -82,7 +86,48 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _libraryScanState = MutableStateFlow(
+        LibraryScanState(hasAudioPermission = LocalAudioScanner.hasAudioPermission(application))
+    )
+    val libraryScanState: StateFlow<LibraryScanState> = _libraryScanState.asStateFlow()
+
+    var hasAutoPromptedAudioPermission: Boolean = false
+
+    init {
+        if (LocalAudioScanner.hasAudioPermission(application)) {
+            scanDeviceAudioLibrary()
+        }
+    }
+
+    fun scanDeviceAudioLibrary() {
+        val app = getApplication<BassForgeApplication>()
+        val hasPerm = LocalAudioScanner.hasAudioPermission(app)
+        _libraryScanState.value = _libraryScanState.value.copy(
+            isScanning = true,
+            hasAudioPermission = hasPerm
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val scanned = LocalAudioScanner.scanDeviceAudio(app)
+            if (scanned.isNotEmpty()) {
+                musicDao.insertTracks(scanned)
+            }
+            _libraryScanState.value = LibraryScanState(
+                isScanning = false,
+                hasAudioPermission = hasPerm,
+                hasScannedOnce = true,
+                scannedCount = scanned.size
+            )
+        }
+    }
+
     fun refreshSystemTelemetry() {
+        val hasPerm = LocalAudioScanner.hasAudioPermission(getApplication())
+        if (hasPerm != _libraryScanState.value.hasAudioPermission) {
+            _libraryScanState.value = _libraryScanState.value.copy(hasAudioPermission = hasPerm)
+            if (hasPerm) {
+                scanDeviceAudioLibrary()
+            }
+        }
         container.volumeEnhancementEngine.refreshSystemVolume()
         container.bluetoothManager.refreshState()
         container.audioRoutingManager.refreshDevices(
@@ -233,6 +278,14 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
             BassForgeAudioService.startOrUpdate(getApplication())
         }
         container.offlineMusicPlayer.playTrack(track, queue)
+    }
+
+    fun playAllLocalTracks(tracks: List<LocalTrack> = localTracks.value) {
+        if (tracks.isEmpty()) return
+        if (appSettings.value.foregroundServiceEnabled) {
+            BassForgeAudioService.startOrUpdate(getApplication())
+        }
+        container.offlineMusicPlayer.setQueueAndPlay(tracks, 0)
     }
 
     fun playPlaylist(playlist: PlaylistItem) {

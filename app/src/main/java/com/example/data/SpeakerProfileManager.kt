@@ -105,17 +105,17 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
         deviceType: OutputDeviceType
     ): SpeakerProfile {
         val defaultIntensity = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 68
-            OutputDeviceType.BLUETOOTH_HEADPHONES -> 65
-            OutputDeviceType.WIRED_HEADPHONES -> 60
-            OutputDeviceType.USB_AUDIO -> 60
-            OutputDeviceType.PHONE_SPEAKER -> 45
-            OutputDeviceType.UNKNOWN -> 60
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 82
+            OutputDeviceType.BLUETOOTH_HEADPHONES -> 78
+            OutputDeviceType.WIRED_HEADPHONES -> 75
+            OutputDeviceType.USB_AUDIO -> 75
+            OutputDeviceType.PHONE_SPEAKER -> 70
+            OutputDeviceType.UNKNOWN -> 75
         }
         val defaultGainDb = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 2.5f
-            OutputDeviceType.PHONE_SPEAKER -> 1.5f
-            else -> 2.0f
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 6.0f
+            OutputDeviceType.PHONE_SPEAKER -> 5.0f
+            else -> 5.0f
         }
         return SpeakerProfile(
             deviceKey = deviceKey,
@@ -132,9 +132,9 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             eqGainsDb = EqPreset.FLAT.gainsForMode(EqBandMode.TEN_BAND),
             protectionConfig = ProtectionConfig(
                 limiterEnabled = true,
-                limiterCeilingDb = if (deviceType == OutputDeviceType.PHONE_SPEAKER) -1.2f else -0.8f,
-                compressionRatio = if (deviceType == OutputDeviceType.PHONE_SPEAKER) 4.0f else 3.2f,
-                bassEnergyLimitRatio = if (deviceType == OutputDeviceType.PHONE_SPEAKER) 0.58f else 0.72f
+                limiterCeilingDb = if (deviceType == OutputDeviceType.PHONE_SPEAKER) -0.5f else -0.4f,
+                compressionRatio = if (deviceType == OutputDeviceType.PHONE_SPEAKER) 2.8f else 2.4f,
+                bassEnergyLimitRatio = if (deviceType == OutputDeviceType.PHONE_SPEAKER) 0.78f else 0.85f
             ),
             smartBassAdaptation = true,
             smartVocalClarity = true,

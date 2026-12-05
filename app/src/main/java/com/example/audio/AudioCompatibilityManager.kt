@@ -33,6 +33,19 @@ class AudioCompatibilityManager {
     private var attachedSessionId: Int = -1
     private var globalMixAttached = false
 
+    // Differential caches to avoid resetting AudioFlinger stages while dragging sliders
+    private var lastDpActive: Boolean? = null
+    private var lastDpLimiterConfigured: Boolean = false
+    private var lastDpInputGainDb: Float = Float.NaN
+    private var lastDpBassKey: String? = null
+    private var lastDpEqKey: String? = null
+    private var lastBassBoostStrength: Short = -1
+    private var lastBassBoostEnabled: Boolean? = null
+    private var lastLoudnessMb: Int = -1
+    private var lastLoudnessEnabled: Boolean? = null
+    private var lastHalEqEnabled: Boolean? = null
+    private var lastHalEqKey: String? = null
+
     companion object {
         private val UUID_BASS_BOOST: UUID = AudioEffect.EFFECT_TYPE_BASS_BOOST
         private val UUID_EQUALIZER: UUID = AudioEffect.EFFECT_TYPE_EQUALIZER
@@ -164,17 +177,17 @@ class AudioCompatibilityManager {
 
         var attachedAny = false
         runCatching {
-            val bb = BassBoost(0, 0)
+            val bb = createWithPriority { pri -> BassBoost(pri, 0) }
             globalBassBoost = bb
             attachedAny = true
         }
         runCatching {
-            val eq = Equalizer(0, 0)
+            val eq = createWithPriority { pri -> Equalizer(pri, 0) }
             globalEqualizer = eq
             attachedAny = true
         }
         runCatching {
-            val le = LoudnessEnhancer(0)
+            val le = createWithPriority { pri -> LoudnessEnhancer(0) }
             globalLoudness = le
             attachedAny = true
         }
@@ -188,12 +201,20 @@ class AudioCompatibilityManager {
                     true, 5,
                     true
                 ).build()
-                globalDynamics = DynamicsProcessing(0, 0, cfg)
+                globalDynamics = createWithPriority { pri -> DynamicsProcessing(pri, 0, cfg) }
                 attachedAny = true
             }
         }
         globalMixAttached = attachedAny
         refreshCapabilities(internalPlayerActive)
+    }
+
+    private inline fun <T> createWithPriority(factory: (Int) -> T): T {
+        return try {
+            factory(100)
+        } catch (_: Throwable) {
+            factory(0)
+        }
     }
 
     /**
@@ -209,11 +230,21 @@ class AudioCompatibilityManager {
     ) {
         if (internalPlayerActive) {
             // Avoid stacking hardware BassBoost/EQ on top of our full software PCM DSP!
-            runCatching { globalBassBoost?.enabled = false }
-            runCatching { globalEqualizer?.enabled = false }
-            runCatching { globalLoudness?.enabled = false }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (lastBassBoostEnabled != false) {
+                runCatching { globalBassBoost?.enabled = false }
+                lastBassBoostEnabled = false
+            }
+            if (lastHalEqEnabled != false) {
+                runCatching { globalEqualizer?.enabled = false }
+                lastHalEqEnabled = false
+            }
+            if (lastLoudnessEnabled != false) {
+                runCatching { globalLoudness?.enabled = false }
+                lastLoudnessEnabled = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lastDpActive != false) {
                 runCatching { globalDynamics?.enabled = false }
+                lastDpActive = false
             }
             refreshCapabilities(internalPlayerActive = true)
             return
@@ -223,62 +254,207 @@ class AudioCompatibilityManager {
             attachToExternalGlobalMix(internalPlayerActive = false)
         }
 
-        // Sync BassBoost (0..1000)
+        val intensity = if (bassState.isEnabled) (bassState.intensityPercent / 100f).coerceIn(0f, 1f) else 0f
+        val nightScale = if (bassState.nightMode) 0.65f else 1.0f
+        val dpAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && globalDynamics != null
+
+        // 1. Sync BassBoost (only when changed)
         globalBassBoost?.let { bb ->
             runCatching {
                 val targetEnabled = bassState.isEnabled && bassState.intensityPercent > 0
-                bb.enabled = targetEnabled
+                if (lastBassBoostEnabled != targetEnabled) {
+                    bb.enabled = targetEnabled
+                    lastBassBoostEnabled = targetEnabled
+                }
                 if (targetEnabled && bb.strengthSupported) {
-                    val nightScale = if (bassState.nightMode) 0.6f else 1.0f
-                    val strength = ((bassState.intensityPercent / 100f) * 850f * nightScale)
+                    val strength = (intensity * 1000f * nightScale)
                         .toInt().coerceIn(0, 1000).toShort()
-                    bb.setStrength(strength)
+                    if (kotlin.math.abs(strength - lastBassBoostStrength) >= 10) {
+                        bb.setStrength(strength)
+                        lastBassBoostStrength = strength
+                    }
                 }
             }
         }
 
-        // Sync Equalizer (strictly OFF when eqState.isEnabled == false)
+        // 2. Sync DynamicsProcessing (API 28+): differential updates avoid HAL scratching!
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            globalDynamics?.let { dp ->
+                runCatching {
+                    val active = bassState.isEnabled || eqState.isEnabled || volumeState.enhancedGainDb > 0.2f
+                    if (lastDpActive != active) {
+                        dp.enabled = active
+                        lastDpActive = active
+                    }
+                    if (active) {
+                        val normalTrimDb = if (volumeState.normalGainPercent < 100) {
+                            (20.0 * kotlin.math.log10((volumeState.normalGainPercent / 100.0).coerceAtLeast(0.05))).toFloat()
+                        } else 0f
+                        val loudnessExtraDb = if (volumeState.dynamicLoudnessEnabled) 2.2f else 0f
+                        val inputGainDb = (volumeState.enhancedGainDb * 0.72f + loudnessExtraDb + normalTrimDb)
+                            .coerceIn(-12f, 14f)
+                        if (lastDpInputGainDb.isNaN() || kotlin.math.abs(inputGainDb - lastDpInputGainDb) >= 0.18f) {
+                            dp.setInputGainAllChannelsTo(inputGainDb)
+                            lastDpInputGainDb = inputGainDb
+                        }
+
+                        // PreEq + MBC only when bass parameters change (never reset while dragging volume!)
+                        val profile = bassState.activeProfile
+                        val rawShelf = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
+                            bassState.customParams.shelfGainDb
+                        } else {
+                            profile.maxShelfGainDb
+                        }
+                        val rawPunch = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
+                            bassState.customParams.punchGainDb
+                        } else {
+                            profile.maxPunchGainDb
+                        }
+                        val bassKey = "${bassState.isEnabled}:${profile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${bassState.smartVocalClarity}:${rawShelf}:${rawPunch}:${volumeState.dynamicLoudnessEnabled}"
+                        if (lastDpBassKey != bassKey) {
+                            lastDpBassKey = bassKey
+                            val subGain = if (bassState.isEnabled) (rawShelf * 0.96f * intensity * nightScale).coerceIn(0f, 15f) else 0f
+                            val bassPunchGain = if (bassState.isEnabled) ((rawShelf * 0.72f + rawPunch * 0.45f) * intensity * nightScale).coerceIn(0f, 15f) else 0f
+                            val mudCut = if (bassState.isEnabled) (profile.mudCutDb * intensity).coerceIn(-6f, 0f) else 0f
+                            val vocalPresence = if (bassState.isEnabled && bassState.smartVocalClarity) {
+                                (profile.vocalClarityBoostDb * (0.65f + 0.35f * intensity)).coerceIn(0f, 6f)
+                            } else 0f
+
+                            dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassState.isEnabled, 55f, subGain))
+                            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassState.isEnabled, 110f, bassPunchGain))
+                            dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(bassState.isEnabled, 270f, mudCut))
+                            dp.setPreEqBandAllChannelsTo(3, DynamicsProcessing.EqBand(false, 1800f, 0f))
+                            dp.setPreEqBandAllChannelsTo(4, DynamicsProcessing.EqBand(bassState.isEnabled && bassState.smartVocalClarity, 4500f, vocalPresence))
+
+                            dp.setMbcBandAllChannelsTo(
+                                0,
+                                DynamicsProcessing.MbcBand(
+                                    bassState.isEnabled,
+                                    185f,
+                                    8f,
+                                    110f,
+                                    2.5f,
+                                    -15f,
+                                    4f,
+                                    -80f,
+                                    1.0f,
+                                    (2.5f * intensity * nightScale).coerceIn(0f, 6f),
+                                    (3.2f * intensity * nightScale).coerceIn(0f, 6f)
+                                )
+                            )
+                            dp.setMbcBandAllChannelsTo(
+                                1,
+                                DynamicsProcessing.MbcBand(
+                                    true,
+                                    20000f,
+                                    10f,
+                                    120f,
+                                    1.8f,
+                                    -10f,
+                                    3f,
+                                    -80f,
+                                    1.0f,
+                                    0f,
+                                    if (volumeState.dynamicLoudnessEnabled) 1.6f else 0f
+                                )
+                            )
+                        }
+
+                        // PostEq: User Graphic Equalizer only when EQ state changes
+                        val eqKey = "${eqState.isEnabled}:${eqState.bandMode.name}:${eqState.conflictGuardActive}:${eqState.conflictCompensationDb}:${eqState.bandGainsDb.joinToString(",")}"
+                        if (lastDpEqKey != eqKey) {
+                            lastDpEqKey = eqKey
+                            val postFreqs = floatArrayOf(65f, 250f, 1000f, 4000f, 16000f)
+                            for (b in postFreqs.indices) {
+                                val g = if (eqState.isEnabled) sampleGainAtFreq(postFreqs[b], eqState) else 0f
+                                dp.setPostEqBandAllChannelsTo(
+                                    b,
+                                    DynamicsProcessing.EqBand(eqState.isEnabled, postFreqs[b], g.coerceIn(-12f, 12f))
+                                )
+                            }
+                        }
+
+                        // Configure Safety Limiter once to prevent HAL glitches from re-initializing limiter state
+                        if (!lastDpLimiterConfigured) {
+                            val limiter = DynamicsProcessing.Limiter(
+                                true, true, 0,
+                                1.5f, 55f, 8.0f, -0.5f, 0f
+                            )
+                            dp.setLimiterAllChannelsTo(limiter)
+                            lastDpLimiterConfigured = true
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Sync LoudnessEnhancer differentially (never spam identical gain)
+        globalLoudness?.let { le ->
+            runCatching {
+                val extraContour = if (volumeState.dynamicLoudnessEnabled) 200f else 0f
+                val targetMb = if (dpAvailable) {
+                    (volumeState.enhancedGainDb * 55f).toInt().coerceIn(0, 800)
+                } else {
+                    (volumeState.enhancedGainDb * 105f + extraContour).toInt().coerceIn(0, 1800)
+                }
+                val wantEnabled = targetMb > 25
+                if (lastLoudnessEnabled != wantEnabled) {
+                    le.enabled = wantEnabled
+                    lastLoudnessEnabled = wantEnabled
+                }
+                if (wantEnabled && (lastLoudnessMb < 0 || kotlin.math.abs(targetMb - lastLoudnessMb) >= 20)) {
+                    le.setTargetGain(targetMb)
+                    lastLoudnessMb = targetMb
+                }
+            }
+        }
+
+        // 4. Sync HAL Equalizer only when EQ or fallback bass curve changes
         globalEqualizer?.let { eq ->
             runCatching {
-                eq.enabled = eqState.isEnabled
-                if (eqState.isEnabled) {
+                val shouldEnableEq = eqState.isEnabled || (!dpAvailable && bassState.isEnabled)
+                if (lastHalEqEnabled != shouldEnableEq) {
+                    eq.enabled = shouldEnableEq
+                    lastHalEqEnabled = shouldEnableEq
+                }
+                val halKey = "${shouldEnableEq}:${dpAvailable}:${bassState.isEnabled}:${bassState.activeProfile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${eqState.isEnabled}:${eqState.bandGainsDb.joinToString(",")}"
+                if (shouldEnableEq && lastHalEqKey != halKey) {
+                    lastHalEqKey = halKey
                     val numBands = eq.numberOfBands.toInt()
                     val range = eq.bandLevelRange
                     val minMb = range[0].toInt()
                     val maxMb = range[1].toInt()
                     for (b in 0 until numBands) {
                         val centerHz = eq.getCenterFreq(b.toShort()) / 1000f
-                        val gainDb = sampleGainAtFreq(centerHz, eqState)
-                        val mb = (gainDb * 100f).toInt().coerceIn(minMb, maxMb).toShort()
+                        var totalDb = if (eqState.isEnabled) sampleGainAtFreq(centerHz, eqState) else 0f
+                        if (!dpAvailable && bassState.isEnabled) {
+                            totalDb += sampleExternalBassCurveDb(centerHz, bassState, intensity * nightScale)
+                        }
+                        val mb = (totalDb * 100f).toInt().coerceIn(minMb, maxMb).toShort()
                         eq.setBandLevel(b.toShort(), mb)
                     }
                 }
             }
         }
+    }
 
-        // Sync LoudnessEnhancer (internal enhanced gain in millibels, capped for speaker safety)
-        globalLoudness?.let { le ->
-            runCatching {
-                val gainMb = (volumeState.enhancedGainDb * 100f).toInt().coerceIn(0, 900)
-                le.enabled = gainMb > 25
-                if (gainMb > 25) {
-                    le.setTargetGain(gainMb)
-                }
-            }
+    private fun sampleExternalBassCurveDb(
+        freqHz: Float,
+        bassState: BassEngineState,
+        effectiveIntensity: Float
+    ): Float {
+        val profile = bassState.activeProfile
+        val rawShelf = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
+            bassState.customParams.shelfGainDb
+        } else {
+            profile.maxShelfGainDb
         }
-
-        // Sync DynamicsProcessing Limiter (API 28+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            globalDynamics?.let { dp ->
-                runCatching {
-                    dp.enabled = bassState.isEnabled || eqState.isEnabled
-                    val limiter = DynamicsProcessing.Limiter(
-                        true, true, 0,
-                        1.5f, 60f, 3.5f, -1.0f, 0f
-                    )
-                    dp.setLimiterAllChannelsTo(limiter)
-                }
-            }
+        return when {
+            freqHz <= 95f -> rawShelf * effectiveIntensity
+            freqHz <= 170f -> rawShelf * 0.60f * effectiveIntensity
+            freqHz in 220f..340f -> profile.mudCutDb * effectiveIntensity
+            freqHz in 2400f..5000f && bassState.smartVocalClarity -> profile.vocalClarityBoostDb * 0.7f
+            else -> 0f
         }
     }
 
@@ -315,5 +491,16 @@ class AudioCompatibilityManager {
         globalDynamics = null
         globalMixAttached = false
         attachedSessionId = -1
+        lastDpActive = null
+        lastDpLimiterConfigured = false
+        lastDpInputGainDb = Float.NaN
+        lastDpBassKey = null
+        lastDpEqKey = null
+        lastBassBoostStrength = -1
+        lastBassBoostEnabled = null
+        lastLoudnessMb = -1
+        lastLoudnessEnabled = null
+        lastHalEqEnabled = null
+        lastHalEqKey = null
     }
 }

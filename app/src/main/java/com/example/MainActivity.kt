@@ -123,6 +123,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
     val externalMediaState by vm.externalMediaState.collectAsStateWithLifecycle()
     val internalPlayerState by vm.internalPlayerState.collectAsStateWithLifecycle()
     val localTracks by vm.localTracks.collectAsStateWithLifecycle()
+    val libraryScanState by vm.libraryScanState.collectAsStateWithLifecycle()
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val appSettings by vm.appSettings.collectAsStateWithLifecycle()
 
@@ -239,6 +240,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             visualizerFrame = visualizerFrame,
                             externalMediaState = externalMediaState,
                             internalPlayerState = internalPlayerState,
+                            localTrackCount = localTracks.size,
                             onToggleBass = vm::toggleBass,
                             onBassIntensityChange = vm::setBassIntensity,
                             onEnhancedGainChange = vm::setEnhancedGainDb,
@@ -310,9 +312,14 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             playerState = internalPlayerState,
                             tracks = localTracks,
                             playlists = playlists,
+                            scanState = libraryScanState,
+                            shouldAutoPromptPermission = !vm.hasAutoPromptedAudioPermission,
+                            onMarkPermissionPrompted = { vm.hasAutoPromptedAudioPermission = true },
+                            onScanDeviceAudio = vm::scanDeviceAudioLibrary,
                             onImportFiles = vm::importAudioUris,
                             onImportFolder = vm::importAudioFolder,
-                            onPlayTrack = { track -> vm.playLocalTrack(track) },
+                            onPlayTrack = { track, queue -> vm.playLocalTrack(track, queue) },
+                            onPlayAll = { list -> vm.playAllLocalTracks(list) },
                             onRemoveTrack = vm::removeLocalTrack,
                             onTogglePlayPause = vm::toggleInternalPlayPause,
                             onNext = vm::internalNext,

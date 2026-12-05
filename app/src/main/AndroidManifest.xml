@@ -20,6 +20,9 @@
     <!-- Optional: only requested if user enables external Android Visualizer FFT capture -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Audio-only media library permission (Android 13+) for automatic local song recognition -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+
     <application
         android:name=".BassForgeApplication"
         android:allowBackup="true"
