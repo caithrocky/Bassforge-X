@@ -198,6 +198,22 @@ class BassDspPipelineTest {
         assertEquals(0.86f, t.bassEnergyLoad, 0.001f)
     }
 
+    @Test
+    fun `tapping off zeroes speaker protection telemetry and marks bypassed`() {
+        val protection = SpeakerProtectionEngine()
+        protection.updateExternalTelemetry(
+            bassEnergyLoad = 0.8f,
+            outputLevelDb = -1f,
+            appliedBoostDb = 12f,
+            isSignalActive = true,
+            isLimitingHal = true,
+            engineEnabled = false
+        )
+        assertEquals(0f, protection.telemetry.value.gainReductionDb, 0.001f)
+        assertEquals(0f, protection.telemetry.value.bassEnergyLoad, 0.001f)
+        assertFalse(protection.telemetry.value.isLimiting)
+    }
+
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
         return DoubleArray(frames) { i -> amp * sin(2.0 * PI * 60.0 * i / 48000.0) }
     }

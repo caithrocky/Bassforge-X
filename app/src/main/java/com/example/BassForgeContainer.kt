@@ -208,6 +208,18 @@ class BassForgeContainer(context: Context) {
     }
 
     private fun pushProtectionTelemetry() {
+        val engineEnabled = bassDspProcessor.state.value.isEnabled
+        if (!engineEnabled) {
+            speakerProtectionEngine.updateExternalTelemetry(
+                bassEnergyLoad = 0f,
+                outputLevelDb = -60f,
+                appliedBoostDb = 0f,
+                isSignalActive = false,
+                isLimitingHal = false,
+                engineEnabled = false
+            )
+            return
+        }
         val now = android.os.SystemClock.elapsedRealtime()
         val visFresh = (now - liveVisTimestampMs) < 1200L && liveVisActive
         val mediaPlaying = mediaSessionManager.state.value.isPlaying
@@ -230,7 +242,8 @@ class BassForgeContainer(context: Context) {
             outputLevelDb = effectiveOutDb,
             appliedBoostDb = syncT.appliedBoostDb,
             isSignalActive = isSignalActive,
-            isLimitingHal = syncT.isLimitingActive
+            isLimitingHal = syncT.isLimitingActive,
+            engineEnabled = true
         )
     }
 

@@ -527,15 +527,23 @@ fun HomeScreen(
                         Text("VOLUME ENHANCER", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     }
                     Text(
-                        text = "SYS ${volumeState.systemVolumeCurrent}/${volumeState.systemVolumeMax} • +${String.format("%.1f", volumeState.enhancedGainDb)} dB",
+                        text = if (bassState.isEnabled) {
+                            "SYS ${volumeState.systemVolumeCurrent}/${volumeState.systemVolumeMax} • +${String.format("%.1f", volumeState.enhancedGainDb)} dB"
+                        } else {
+                            "BYPASSED (ENGINE OFF)"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = CyanAccent
+                        color = if (bassState.isEnabled) CyanAccent else TextMuted
                     )
                 }
 
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Internal Enhanced Loudness Gain (guarded by Speaker Limiter; respects Android system volume limits)",
+                    text = if (bassState.isEnabled) {
+                        "Internal Enhanced Loudness Gain (guarded by Speaker Limiter; respects Android system volume limits)"
+                    } else {
+                        "Engine OFF — loudness & bass effects are completely bypassed on playing audio"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMuted
                 )
@@ -558,9 +566,9 @@ fun HomeScreen(
                 ) {
                     Text("0.0 dB (Unity)", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     Text(
-                        text = "EQ: ${if (eqState.isEnabled) "ON (${eqState.activePreset.displayName})" else "OFF (Default)"}",
+                        text = if (!bassState.isEnabled) "EQ: BYPASSED (OFF)" else "EQ: ${if (eqState.isEnabled) "ON (${eqState.activePreset.displayName})" else "OFF (Default)"}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (eqState.isEnabled) CyanAccent else TextMuted
+                        color = if (bassState.isEnabled && eqState.isEnabled) CyanAccent else TextMuted
                     )
                     Text("+24.0 dB Max", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                 }
@@ -570,8 +578,9 @@ fun HomeScreen(
         // 200% Volume Booster Card (0-100% System Max + 101-200% Boosted Loudness & Bass)
         item {
             val boosterPct = volumeState.volumeBoosterPercent
-            val isBoosted = boosterPct > 100
+            val isBoosted = bassState.isEnabled && boosterPct > 100
             val badgeColor = when {
+                !bassState.isEnabled -> TextMuted
                 boosterPct >= 170 -> SignalAmber
                 isBoosted -> CyanAccent
                 boosterPct == 100 -> SignalGreen
@@ -600,6 +609,7 @@ fun HomeScreen(
                     ) {
                         Text(
                             text = when {
+                                !bassState.isEnabled -> "$boosterPct% • BYPASSED (OFF)"
                                 isBoosted -> "$boosterPct% • BOOSTING BASS + VOL"
                                 boosterPct == 100 -> "100% • SYSTEM MAX"
                                 else -> "$boosterPct% • SYSTEM"

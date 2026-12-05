@@ -96,7 +96,7 @@ class BassForgeAudioService : Service() {
                     }
                     "$nowPlaying${bassState.activeProfile.displayName} • ${device.deviceName}"
                 } else {
-                    "Enhancement deactivated (${device.deviceName})"
+                    "All bass & volume effects OFF (${device.deviceName})"
                 }
                 buildNotification(title, subtitle, bassState.isEnabled)
             }.collect { notification ->

@@ -112,4 +112,24 @@ class BassForgeIntegrationTest {
         assertEquals(BassProfile.ULTRA_DEEP, c15Restored.bassProfile)
         assertEquals(82, c15Restored.bassIntensityPercent)
     }
+
+    @Test
+    fun `tapping off kills all bass volume enhancer booster and equalizer effects`() {
+        val compat = com.example.audio.AudioCompatibilityManager()
+        val syncOff = compat.syncExternalEffects(
+            bassState = com.example.domain.model.BassEngineState(isEnabled = false, intensityPercent = 100),
+            eqState = com.example.domain.model.EqualizerState(isEnabled = true),
+            volumeState = com.example.domain.model.VolumeEngineState(
+                enhancedGainDb = 20f,
+                volumeBoosterPercent = 200,
+                dynamicLoudnessEnabled = true,
+                autoLevelBalanceEnabled = true
+            ),
+            protectionConfig = com.example.domain.model.ProtectionConfig(limiterEnabled = true)
+        )
+
+        assertEquals(0f, syncOff.appliedBoostDb, 0.001f)
+        assertEquals(0f, syncOff.configuredBassLoad, 0.001f)
+        org.junit.Assert.assertFalse(syncOff.isLimitingActive)
+    }
 }

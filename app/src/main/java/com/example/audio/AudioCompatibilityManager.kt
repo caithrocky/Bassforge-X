@@ -32,6 +32,7 @@ class AudioCompatibilityManager {
     private var globalDynamics: DynamicsProcessing? = null
     private var attachedSessionId: Int = -1
     private var globalMixAttached = false
+    private var halGlobalMixVerified = false
 
     // Differential caches to avoid resetting AudioFlinger stages while dragging sliders
     private var lastDpActive: Boolean? = null
@@ -131,7 +132,7 @@ class AudioCompatibilityManager {
 
         val anyHalSupported = bassDesc != null || eqDesc != null || loudDesc != null || dynDesc != null
         val mode = when {
-            globalMixAttached -> AudioProcessingMode.GLOBAL_MIX_EFFECT
+            globalMixAttached || halGlobalMixVerified -> AudioProcessingMode.GLOBAL_MIX_EFFECT
             anyHalSupported -> AudioProcessingMode.SESSION_EFFECT_ONLY
             else -> AudioProcessingMode.HARDWARE_UNSUPPORTED
         }
@@ -227,6 +228,9 @@ class AudioCompatibilityManager {
             }
         }
         globalMixAttached = attachedAny
+        if (attachedAny) {
+            halGlobalMixVerified = true
+        }
         refreshCapabilities()
     }
 
@@ -248,6 +252,18 @@ class AudioCompatibilityManager {
         volumeState: VolumeEngineState,
         protectionConfig: com.example.domain.model.ProtectionConfig = com.example.domain.model.ProtectionConfig()
     ): ExternalSyncTelemetry {
+        // Master power switch OFF: kill every applied effect (bass, volume boost, loudness, EQ, limiter)
+        if (!bassState.isEnabled) {
+            if (globalMixAttached) {
+                disableAndReleaseEffects()
+            }
+            return ExternalSyncTelemetry(
+                appliedBoostDb = 0f,
+                configuredBassLoad = 0f,
+                isLimitingActive = false
+            )
+        }
+
         if (!globalMixAttached) {
             attachToExternalGlobalMix()
         }
@@ -540,6 +556,36 @@ class AudioCompatibilityManager {
         } else {
             raw
         }
+    }
+
+    private fun disableAndReleaseEffects() {
+        runCatching {
+            globalBassBoost?.let { bb ->
+                if (bb.strengthSupported) bb.setStrength(0)
+                bb.enabled = false
+            }
+        }
+        runCatching {
+            globalEqualizer?.let { eq ->
+                eq.enabled = false
+            }
+        }
+        runCatching {
+            globalLoudness?.let { le ->
+                le.setTargetGain(0)
+                le.enabled = false
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                globalDynamics?.let { dp ->
+                    dp.setInputGainAllChannelsTo(0f)
+                    dp.enabled = false
+                }
+            }
+        }
+        releaseEffects()
+        refreshCapabilities()
     }
 
     fun releaseEffects() {

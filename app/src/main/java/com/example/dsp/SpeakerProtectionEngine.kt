@@ -140,8 +140,24 @@ class SpeakerProtectionEngine {
         outputLevelDb: Float,
         appliedBoostDb: Float,
         isSignalActive: Boolean,
-        isLimitingHal: Boolean
+        isLimitingHal: Boolean,
+        engineEnabled: Boolean = true
     ) {
+        if (!engineEnabled) {
+            bassEnergyScale = 1.0
+            _telemetry.value = ProtectionTelemetry(
+                inputPeakDb = -60f,
+                outputPeakDb = -60f,
+                gainReductionDb = 0f,
+                bassEnergyLoad = 0f,
+                isLimiting = false,
+                isClipWarning = false,
+                clipEventCount = clipCounter,
+                dcOffsetRemoved = 0f,
+                protectionStatusText = "Engine OFF • All Bass & Volume Effects Bypassed"
+            )
+            return
+        }
         val cfg = _config.value
         val smoothBassLoad = bassEnergyLoad.coerceIn(0f, 1f)
         val estInputDb = (outputLevelDb + appliedBoostDb).coerceIn(-60f, 16f)
