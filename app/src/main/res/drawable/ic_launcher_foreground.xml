@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/bassforge_launcher_icon_1796455921308"
+        android:drawable="@drawable/bassforge_custom_icon"
         android:gravity="center" />
 </layer-list>
