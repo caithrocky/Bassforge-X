@@ -10,22 +10,18 @@ import com.example.domain.model.VisualizerSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
+import kotlin.math.pow
 
 /**
- * Real-time Audio Visualizer & Spectrum Analyzer.
- * - For Internal Offline Player: Computes genuine Radix-2 FFT + waveform + Bass/Mid/Treble meters
- *   directly from the processed PCM buffer (requires ZERO permissions).
- * - For External Apps: Uses Android's Visualizer API on session 0 ONLY when RECORD_AUDIO permission
- *   is explicitly granted and supported by the device HAL.
- * - Never generates fake random animations when idle.
+ * Real-time System Audio Visualizer & Logarithmic 24-Band Spectrum Analyzer.
+ * Uses Android's Visualizer API on global mix session 0 when RECORD_AUDIO is granted,
+ * with logarithmic sub-bass bin mapping (30 Hz - 16 kHz) and live protection telemetry hook.
+ * Never generates fake random animations when idle.
  */
 class AudioVisualizer(context: Context) {
     private val appContext = context.applicationContext
@@ -33,19 +29,16 @@ class AudioVisualizer(context: Context) {
     private val _frame = MutableStateFlow(VisualizerFrame())
     val frame: StateFlow<VisualizerFrame> = _frame.asStateFlow()
 
-    private val fftSize = 256
-    private val real = DoubleArray(fftSize)
-    private val imag = DoubleArray(fftSize)
-    private val hannWindow = DoubleArray(fftSize) { i ->
-        0.5 * (1.0 - cos(2.0 * PI * i / (fftSize - 1)))
-    }
     private val smoothedBands = FloatArray(24)
 
     private var androidVisualizer: Visualizer? = null
-    private var isExternalCaptureEnabled = false
+    private var isExternalCaptureEnabled = true
 
     @Volatile
     var isUiForeground: Boolean = true
+
+    @Volatile
+    var onTelemetrySample: ((bassLoad: Float, outputDb: Float, isSignalActive: Boolean) -> Unit)? = null
 
     fun hasRecordAudioPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -54,76 +47,29 @@ class AudioVisualizer(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    /**
-     * Feeds real processed PCM samples from OfflineMusicPlayer into the FFT analyzer.
-     * Skips heavy FFT math when UI is in background to save battery.
-     */
-    fun processInternalPcmFrame(left: DoubleArray, right: DoubleArray, frameCount: Int, sampleRateHz: Int) {
-        if (frameCount <= 0 || !isUiForeground) return
-
-        val step = max(1, frameCount / fftSize)
-        var peakAbs = 1e-5
-        for (i in 0 until fftSize) {
-            val srcIdx = min(frameCount - 1, i * step)
-            val mono = 0.5 * (left[srcIdx] + right[srcIdx])
-            peakAbs = max(peakAbs, kotlin.math.abs(mono))
-            real[i] = mono * hannWindow[i]
-            imag[i] = 0.0
-        }
-
-        fftInPlace(real, imag, fftSize)
-
-        val nyquist = sampleRateHz / 2.0
-        val binHz = sampleRateHz.toDouble() / fftSize
-        val bands = List(24) { bandIdx ->
-            val fLow = 28.0 * Math.pow(nyquist / 28.0, bandIdx / 24.0)
-            val fHigh = 28.0 * Math.pow(nyquist / 28.0, (bandIdx + 1) / 24.0)
-            val binStart = (fLow / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
-            val binEnd = (fHigh / binHz).toInt().coerceIn(binStart, fftSize / 2 - 1)
-
-            var maxMag = 0.0
-            for (b in binStart..binEnd) {
-                val mag = hypot(real[b], imag[b]) / (fftSize * 0.25)
-                if (mag > maxMag) maxMag = mag
-            }
-            val dbNorm = ((20.0 * log10(max(1e-4, maxMag)) + 54.0) / 54.0).toFloat().coerceIn(0f, 1f)
-            smoothedBands[bandIdx] = smoothedBands[bandIdx] * 0.45f + dbNorm * 0.55f
-            smoothedBands[bandIdx]
-        }
-
-        val waveStep = max(1, frameCount / 64)
-        val waveform = List(64) { i ->
-            val idx = min(frameCount - 1, i * waveStep)
-            (0.5 * (left[idx] + right[idx])).toFloat().coerceIn(-1f, 1f)
-        }
-
-        val bassLevel = bands.subList(0, 7).average().toFloat()
-        val midLevel = bands.subList(7, 16).average().toFloat()
-        val trebleLevel = bands.subList(16, 24).average().toFloat()
-        val outDb = (20.0 * log10(peakAbs)).toFloat().coerceIn(-60f, 0f)
-
-        _frame.value = VisualizerFrame(
-            spectrumBands = bands,
-            waveform = waveform,
-            bassLevel = bassLevel,
-            midLevel = midLevel,
-            trebleLevel = trebleLevel,
-            outputLevelDb = outDb,
-            source = VisualizerSource.INTERNAL_DSP
-        )
-    }
-
     fun startExternalSessionVisualizer(enabled: Boolean) {
         isExternalCaptureEnabled = enabled
         if (!enabled || !hasRecordAudioPermission()) {
             stopExternalVisualizer()
             return
         }
-        if (androidVisualizer != null) return
+        if (androidVisualizer != null) {
+            runCatching {
+                if (androidVisualizer?.enabled == false) {
+                    androidVisualizer?.enabled = true
+                }
+            }
+            return
+        }
 
         runCatching {
+            val sizeRange = Visualizer.getCaptureSizeRange()
+            val minCap = sizeRange[0].coerceAtLeast(128)
+            val maxCap = sizeRange[1].coerceAtLeast(minCap)
+            val desiredCap = 1024.coerceIn(minCap, maxCap)
+
             val vis = Visualizer(0).apply {
-                captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(512)
+                captureSize = desiredCap
                 setDataCaptureListener(
                     object : Visualizer.OnDataCaptureListener {
                         override fun onWaveFormDataCapture(
@@ -137,14 +83,26 @@ class AudioVisualizer(context: Context) {
                             val wave = List(64) { i ->
                                 val unsigned = waveformBytes[min(waveformBytes.lastIndex, i * step)].toInt() and 0xFF
                                 val norm = (unsigned - 128) / 128f
-                                peak = max(peak, kotlin.math.abs(norm.toDouble()))
+                                peak = max(peak, abs(norm.toDouble()))
                                 norm
                             }
                             val db = (20.0 * log10(peak)).toFloat().coerceIn(-60f, 0f)
-                            _frame.value = _frame.value.copy(
+                            val active = peak > 0.008
+                            val cur = _frame.value
+                            _frame.value = cur.copy(
                                 waveform = wave,
                                 outputLevelDb = db,
-                                source = VisualizerSource.SYSTEM_VISUALIZER
+                                isSignalActive = active || cur.bassLevel > 0.03f,
+                                source = if (active || cur.bassLevel > 0.03f) {
+                                    VisualizerSource.SYSTEM_VISUALIZER
+                                } else {
+                                    VisualizerSource.IDLE
+                                }
+                            )
+                            onTelemetrySample?.invoke(
+                                cur.bassLevel,
+                                db,
+                                active || cur.bassLevel > 0.03f
                             )
                         }
 
@@ -153,22 +111,67 @@ class AudioVisualizer(context: Context) {
                             fft: ByteArray?,
                             samplingRate: Int
                         ) {
-                            if (fft == null || fft.size < 4) return
+                            if (fft == null || fft.size < 4 || !isUiForeground) return
+                            // Android Visualizer passes samplingRate in milliHertz (e.g. 48000000 -> 48000 Hz)
+                            val sampleRateHz = if (samplingRate > 200_000) {
+                                (samplingRate / 1000.0).coerceIn(8000.0, 192000.0)
+                            } else {
+                                samplingRate.toDouble().coerceIn(8000.0, 192000.0)
+                            }
+                            val fftSize = fft.size
+                            val maxBin = (fftSize / 2) - 1
+                            val nyquist = (sampleRateHz / 2.0).coerceAtMost(18000.0)
+                            val binHz = sampleRateHz / fftSize
+
+                            var peakMag = 0.0
                             val bands = List(24) { idx ->
-                                val fftIdx = ((idx + 1) * (fft.size / 2 - 1) / 24).coerceIn(1, fft.size / 2 - 1)
-                                val re = fft[fftIdx * 2].toDouble()
-                                val im = fft[fftIdx * 2 + 1].toDouble()
-                                val mag = hypot(re, im) / 128.0
-                                val norm = ((20.0 * log10(max(1e-3, mag)) + 42.0) / 42.0).toFloat().coerceIn(0f, 1f)
-                                smoothedBands[idx] = smoothedBands[idx] * 0.45f + norm * 0.55f
+                                val fLow = 30.0 * (nyquist / 30.0).pow(idx / 24.0)
+                                val fHigh = 30.0 * (nyquist / 30.0).pow((idx + 1) / 24.0)
+                                val binStart = (fLow / binHz).toInt().coerceIn(1, maxBin)
+                                val binEnd = (fHigh / binHz).toInt().coerceIn(binStart, maxBin)
+
+                                var maxBinMag = 0.0
+                                for (b in binStart..binEnd) {
+                                    val re = fft[b * 2].toDouble()
+                                    val im = fft[b * 2 + 1].toDouble()
+                                    val mag = hypot(re, im) / 96.0
+                                    if (mag > maxBinMag) maxBinMag = mag
+                                }
+                                if (maxBinMag > peakMag) peakMag = maxBinMag
+
+                                val norm = if (maxBinMag <= 0.002) {
+                                    0f
+                                } else {
+                                    ((20.0 * log10(maxBinMag) + 46.0) / 46.0).toFloat().coerceIn(0f, 1f)
+                                }
+                                smoothedBands[idx] = smoothedBands[idx] * 0.38f + norm * 0.62f
                                 smoothedBands[idx]
                             }
-                            _frame.value = _frame.value.copy(
+
+                            val bassLevel = bands.subList(0, 7).average().toFloat()
+                            val midLevel = bands.subList(7, 16).average().toFloat()
+                            val trebleLevel = bands.subList(16, 24).average().toFloat()
+                            val active = peakMag > 0.004 || bassLevel > 0.04f
+
+                            val cur = _frame.value
+                            _frame.value = cur.copy(
                                 spectrumBands = bands,
-                                bassLevel = bands.subList(0, 7).average().toFloat(),
-                                midLevel = bands.subList(7, 16).average().toFloat(),
-                                trebleLevel = bands.subList(16, 24).average().toFloat(),
-                                source = VisualizerSource.SYSTEM_VISUALIZER
+                                bassLevel = bassLevel,
+                                midLevel = midLevel,
+                                trebleLevel = trebleLevel,
+                                isSignalActive = active || cur.outputLevelDb > -48f,
+                                source = if (active || cur.outputLevelDb > -48f) {
+                                    VisualizerSource.SYSTEM_VISUALIZER
+                                } else {
+                                    VisualizerSource.IDLE
+                                }
+                            )
+                            val totalEnergy = (bassLevel + midLevel + trebleLevel).coerceAtLeast(0.01f)
+                            val bassDominance = ((bassLevel / totalEnergy) * 1.45f).coerceIn(0f, 1f)
+                            onTelemetrySample?.invoke(
+                                max(bassLevel, bassDominance),
+                                cur.outputLevelDb,
+                                active || cur.outputLevelDb > -48f
                             )
                         }
                     },
@@ -188,53 +191,12 @@ class AudioVisualizer(context: Context) {
             androidVisualizer?.release()
         }
         androidVisualizer = null
+        emitIdle()
     }
 
     fun emitIdle() {
         if (androidVisualizer != null) return
         smoothedBands.fill(0f)
         _frame.value = VisualizerFrame(source = VisualizerSource.IDLE)
-    }
-
-    private fun fftInPlace(re: DoubleArray, im: DoubleArray, n: Int) {
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while (j and bit != 0) {
-                j = j xor bit
-                bit = bit shr 1
-            }
-            j = j xor bit
-            if (i < j) {
-                val tmpR = re[i]; re[i] = re[j]; re[j] = tmpR
-                val tmpI = im[i]; im[i] = im[j]; im[j] = tmpI
-            }
-        }
-        var len = 2
-        while (len <= n) {
-            val ang = -2.0 * PI / len
-            val wLenR = cos(ang)
-            val wLenI = sin(ang)
-            var i = 0
-            while (i < n) {
-                var wR = 1.0
-                var wI = 0.0
-                for (k in 0 until len / 2) {
-                    val uR = re[i + k]
-                    val uI = im[i + k]
-                    val vR = re[i + k + len / 2] * wR - im[i + k + len / 2] * wI
-                    val vI = re[i + k + len / 2] * wI + im[i + k + len / 2] * wR
-                    re[i + k] = uR + vR
-                    im[i + k] = uI + vI
-                    re[i + k + len / 2] = uR - vR
-                    im[i + k + len / 2] = uI - vI
-                    val nextWR = wR * wLenR - wI * wLenI
-                    wI = wR * wLenI + wI * wLenR
-                    wR = nextWR
-                }
-                i += len
-            }
-            len = len shl 1
-        }
     }
 }

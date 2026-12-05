@@ -250,7 +250,9 @@ private val ElectricBlueDim = Color(0xFF005C8A)
 @Composable
 fun SpectrumVisualizerCard(
     frame: VisualizerFrame,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasRecordAudioPermission: Boolean = true,
+    onRequestAudioVisualizerPermission: (() -> Unit)? = null
 ) {
     BassForgePanel(modifier = modifier, highlighted = frame.source != VisualizerSource.IDLE) {
         Row(
@@ -268,14 +270,46 @@ fun SpectrumVisualizerCard(
                 color = ObsidianBlack,
                 border = BorderStroke(
                     1.dp,
-                    if (frame.source == VisualizerSource.IDLE) CardBorder else CyanAccent.copy(alpha = 0.6f)
+                    if (frame.source == VisualizerSource.IDLE) {
+                        if (!hasRecordAudioPermission) SignalAmber.copy(alpha = 0.6f) else CardBorder
+                    } else {
+                        CyanAccent.copy(alpha = 0.6f)
+                    }
                 )
             ) {
                 Text(
-                    text = frame.source.label,
+                    text = when {
+                        frame.source != VisualizerSource.IDLE -> frame.source.label
+                        !hasRecordAudioPermission -> "TAP TO ENABLE LIVE"
+                        else -> "ARMED • PLAY AUDIO"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (frame.source == VisualizerSource.IDLE) TextMuted else CyanAccent,
+                    color = when {
+                        frame.source != VisualizerSource.IDLE -> CyanAccent
+                        !hasRecordAudioPermission -> SignalAmber
+                        else -> TextMuted
+                    },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (!hasRecordAudioPermission && onRequestAudioVisualizerPermission != null) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                onClick = onRequestAudioVisualizerPermission,
+                shape = RoundedCornerShape(10.dp),
+                color = ElectricBlue.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("visualizer_permission_button")
+            ) {
+                Text(
+                    text = "Enable Audio Capture Permission for Live System Spectrum & Waveform",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanAccent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }

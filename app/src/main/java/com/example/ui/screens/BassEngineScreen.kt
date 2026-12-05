@@ -209,13 +209,13 @@ fun BassEngineScreen(
                     ParamSlider("Low-Shelf Frequency", "${cp.shelfFreqHz.roundToInt()} Hz", cp.shelfFreqHz, 45f..150f) {
                         onUpdateCustomParams(cp.copy(shelfFreqHz = it))
                     }
-                    ParamSlider("Low-Shelf Gain", "+${String.format("%.1f", cp.shelfGainDb)} dB", cp.shelfGainDb, 0f..18f) {
+                    ParamSlider("Low-Shelf Gain", "+${String.format("%.1f", cp.shelfGainDb)} dB", cp.shelfGainDb, 0f..22f) {
                         onUpdateCustomParams(cp.copy(shelfGainDb = it))
                     }
                     ParamSlider("Kick Punch Freq", "${cp.punchFreqHz.roundToInt()} Hz", cp.punchFreqHz, 65f..180f) {
                         onUpdateCustomParams(cp.copy(punchFreqHz = it))
                     }
-                    ParamSlider("Kick Punch Gain", "${String.format("%.1f", cp.punchGainDb)} dB", cp.punchGainDb, -3f..10f) {
+                    ParamSlider("Kick Punch Gain", "${String.format("%.1f", cp.punchGainDb)} dB", cp.punchGainDb, -3f..12f) {
                         onUpdateCustomParams(cp.copy(punchGainDb = it))
                     }
                     ParamSlider("Harmonic Sub Synthesis", "${(cp.harmonicDrive * 100).roundToInt()}%", cp.harmonicDrive, 0f..1f) {

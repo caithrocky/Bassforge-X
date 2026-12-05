@@ -51,6 +51,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         )
         container.mediaSessionManager.refreshSessions()
         container.audioCompatibilityManager.refreshCapabilities()
+        container.refreshExternalVisualizer()
     }
 
     // --- Bass Engine ---
@@ -80,6 +81,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Volume & Protection ---
     fun setNormalGainPercent(percent: Int) = container.setNormalGainPercent(percent)
     fun setEnhancedGainDb(gainDb: Float) = container.setEnhancedVolumeGain(gainDb)
+    fun setVolumeBoosterPercent(percent: Int) = container.setVolumeBoosterPercent(percent)
     fun setDynamicLoudness(enabled: Boolean) = container.volumeEnhancementEngine.setDynamicLoudness(enabled)
     fun setAutoLevelBalance(enabled: Boolean) = container.volumeEnhancementEngine.setAutoLevelBalance(enabled)
     fun setCompressionAmount(amount: Float) = container.volumeEnhancementEngine.setCompressionAmount(amount)

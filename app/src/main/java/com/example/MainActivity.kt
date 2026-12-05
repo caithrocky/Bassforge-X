@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val container = (applicationContext as? BassForgeApplication)?.container ?: return
         container.audioVisualizer.isUiForeground = true
+        container.volumeEnhancementEngine.refreshSystemVolume()
+        container.refreshExternalVisualizer()
         container.ensureForegroundServiceIfEnabled()
     }
 
@@ -232,9 +234,12 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             compatibilityReport = compatibilityReport,
                             visualizerFrame = visualizerFrame,
                             externalMediaState = externalMediaState,
+                            hasRecordAudioPermission = vm.hasRecordAudioPermission(),
                             onToggleBass = vm::toggleBass,
                             onBassIntensityChange = vm::setBassIntensity,
                             onEnhancedGainChange = vm::setEnhancedGainDb,
+                            onVolumeBoosterChange = vm::setVolumeBoosterPercent,
+                            onEnableVisualizer = { vm.setExternalVisualizerEnabled(true) },
                             onToggleSmartAdaptation = vm::setSmartAdaptation,
                             onToggleVocalClarity = vm::setSmartVocalClarity,
                             onToggleNightMode = vm::setNightMode,

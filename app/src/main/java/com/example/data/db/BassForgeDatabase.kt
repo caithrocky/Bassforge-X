@@ -23,6 +23,7 @@ data class SpeakerProfileEntity(
     val bassProfileName: String,
     val bassIntensityPercent: Int,
     val enhancedGainDb: Float,
+    val volumeBoosterPercent: Int = 100,
     val normalGainPercent: Int,
     val eqEnabled: Boolean,
     val eqPresetName: String,
@@ -63,7 +64,7 @@ interface SpeakerProfileDao {
 
 @Database(
     entities = [SpeakerProfileEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BassForgeDatabase : RoomDatabase() {
@@ -100,6 +101,12 @@ abstract class BassForgeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE speaker_profiles ADD COLUMN volumeBoosterPercent INTEGER NOT NULL DEFAULT 100")
+            }
+        }
+
         fun getInstance(context: Context): BassForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -107,7 +114,7 @@ abstract class BassForgeDatabase : RoomDatabase() {
                     BassForgeDatabase::class.java,
                     "bassforge_x.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

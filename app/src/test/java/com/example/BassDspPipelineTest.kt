@@ -145,6 +145,59 @@ class BassDspPipelineTest {
         )
     }
 
+    @Test
+    fun `volume booster 200 percent boosts both loudness and active bass above 100 percent`() {
+        val protection = SpeakerProtectionEngine()
+        protection.configureSampleRate(48000)
+        val bass = BassDSPProcessor(protection)
+        bass.configureSampleRate(48000)
+        bass.setProfile(BassProfile.DEEP_BASS)
+        bass.setIntensityPercent(90)
+
+        val volume = com.example.dsp.VolumeEnhancementEngine(audioManager = null)
+        volume.configureSampleRate(48000)
+
+        val frames = 4096
+        bass.setVolumeBoosterPercent(100)
+        volume.setVolumeBoosterPercent(100)
+        val baseLeft = DoubleArray(frames) { i -> 0.08 * sin(2.0 * PI * 60.0 * i / 48000.0) }
+        val baseRight = baseLeft.copyOf()
+        bass.processStereoBuffer(baseLeft, baseRight, frames)
+        volume.processStereoBuffer(baseLeft, baseRight, frames)
+        val rmsAt100 = rms(baseLeft, frames)
+
+        bass.resetFilterStates()
+        volume.resetState()
+        bass.setVolumeBoosterPercent(200)
+        volume.setVolumeBoosterPercent(200)
+        val boostLeft = DoubleArray(frames) { i -> 0.08 * sin(2.0 * PI * 60.0 * i / 48000.0) }
+        val boostRight = boostLeft.copyOf()
+        bass.processStereoBuffer(boostLeft, boostRight, frames)
+        volume.processStereoBuffer(boostLeft, boostRight, frames)
+        val rmsAt200 = rms(boostLeft, frames)
+
+        assertTrue("200% Volume Booster ($rmsAt200) must exceed 100% ($rmsAt100)", rmsAt200 > rmsAt100 * 1.5)
+    }
+
+    @Test
+    fun `speaker protection external telemetry reports limiting and bass load under heavy boost`() {
+        val protection = SpeakerProtectionEngine()
+        protection.updateConfig(ProtectionConfig(limiterEnabled = true, limiterCeilingDb = -1.2f, bassEnergyLimitRatio = 0.72f))
+
+        protection.updateExternalTelemetry(
+            bassEnergyLoad = 0.86f,
+            outputLevelDb = -1.5f,
+            appliedBoostDb = 11.0f,
+            isSignalActive = true,
+            isLimitingHal = true
+        )
+
+        val t = protection.telemetry.value
+        assertTrue("External limiting should activate", t.isLimiting)
+        assertTrue("Gain reduction should be negative dB", t.gainReductionDb < -2.0f)
+        assertEquals(0.86f, t.bassEnergyLoad, 0.001f)
+    }
+
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
         return DoubleArray(frames) { i -> amp * sin(2.0 * PI * 60.0 * i / 48000.0) }
     }

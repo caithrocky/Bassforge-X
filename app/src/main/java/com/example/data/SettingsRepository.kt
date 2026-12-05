@@ -17,7 +17,7 @@ data class AppSettings(
     val autoActivateOnBluetooth: Boolean = true,
     val autoRestoreSpeakerProfile: Boolean = true,
     val foregroundServiceEnabled: Boolean = true,
-    val externalVisualizerEnabled: Boolean = false,
+    val externalVisualizerEnabled: Boolean = true,
     val manualOverrideActive: Boolean = false,
     val onboardingCompleted: Boolean = false
 )
@@ -39,7 +39,7 @@ class SettingsRepository(context: Context) {
             autoActivateOnBluetooth = prefs[Keys.AUTO_ACTIVATE_BT] ?: true,
             autoRestoreSpeakerProfile = prefs[Keys.AUTO_RESTORE_PROFILE] ?: true,
             foregroundServiceEnabled = prefs[Keys.FOREGROUND_SERVICE] ?: true,
-            externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: false,
+            externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: true,
             manualOverrideActive = prefs[Keys.MANUAL_OVERRIDE] ?: false,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )

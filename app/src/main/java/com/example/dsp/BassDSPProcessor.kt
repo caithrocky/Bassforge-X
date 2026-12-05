@@ -52,7 +52,10 @@ class BassDSPProcessor(
 
     // Max safe bass gain cap supplied by active SpeakerProfile / OutputDeviceType
     @Volatile
-    private var deviceMaxSafeBassGainDb: Float = 18.5f
+    private var deviceMaxSafeBassGainDb: Float = 22.5f
+
+    @Volatile
+    private var volumeBoosterPercent: Int = 100
 
     init {
         configureSampleRate(48000)
@@ -85,15 +88,23 @@ class BassDSPProcessor(
             activeProfile = BassProfile.CUSTOM_BASS,
             customParams = params.copy(
                 shelfFreqHz = params.shelfFreqHz.coerceIn(45f, 150f),
-                shelfGainDb = params.shelfGainDb.coerceIn(0f, 18f),
+                shelfGainDb = params.shelfGainDb.coerceIn(0f, 22f),
                 punchFreqHz = params.punchFreqHz.coerceIn(65f, 180f),
-                punchGainDb = params.punchGainDb.coerceIn(-3f, 10f),
+                punchGainDb = params.punchGainDb.coerceIn(-3f, 12f),
                 harmonicDrive = params.harmonicDrive.coerceIn(0f, 1f),
                 highPassCutoffHz = params.highPassCutoffHz.coerceIn(20f, 140f),
                 mudCutDb = params.mudCutDb.coerceIn(-6f, 2f)
             )
         )
         dirtyCoefficients = true
+    }
+
+    fun setVolumeBoosterPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 200)
+        if (volumeBoosterPercent != clamped) {
+            volumeBoosterPercent = clamped
+            dirtyCoefficients = true
+        }
     }
 
     fun setSmartBassAdaptation(enabled: Boolean) {
@@ -117,7 +128,7 @@ class BassDSPProcessor(
     }
 
     fun setSafeHighPassHz(cutoffHz: Float, maxSafeGainDb: Float = deviceMaxSafeBassGainDb) {
-        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 20.5f)
+        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 24.5f)
         _state.value = _state.value.copy(safeHighPassHz = cutoffHz.coerceIn(20f, 140f))
         dirtyCoefficients = true
     }
@@ -133,7 +144,7 @@ class BassDSPProcessor(
         cinemaMode: Boolean,
         nightMode: Boolean
     ) {
-        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 20.5f)
+        deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 24.5f)
         _state.value = _state.value.copy(
             isEnabled = enabled,
             activeProfile = profile,
@@ -179,16 +190,17 @@ class BassDSPProcessor(
 
         // Night mode gently reigns in sub-bass peak & boosts vocal intelligibility
         val nightScale = if (state.nightMode) 0.65 else 1.0
-        val cinemaShelfExtra = if (state.cinemaMode) 2.2 else 0.0
+        val cinemaShelfExtra = if (state.cinemaMode) 2.5 else 0.0
+        val boosterExtraBassDb = ((volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 5.5
         val protScale = protectionEngine.getDynamicBassScale()
         val adaptScale = if (state.smartBassAdaptation) adaptiveScale else 1.0
 
         val combinedScale = intensity * nightScale * protScale * adaptScale
-        val cappedShelfGain = ((rawShelfGain + cinemaShelfExtra) * combinedScale)
-            .coerceIn(0.0, deviceMaxSafeBassGainDb.toDouble())
-        val subWeightFreq = (effectiveHpf * 1.48).coerceIn(48.0, 88.0)
-        val subWeightGain = (cappedShelfGain * 0.27).coerceIn(0.0, 4.6)
-        val cappedPunchGain = (rawPunchGain * combinedScale).coerceIn(-3.0, 7.6)
+        val cappedShelfGain = (((rawShelfGain + cinemaShelfExtra) * combinedScale) + boosterExtraBassDb * intensity * nightScale)
+            .coerceIn(0.0, (deviceMaxSafeBassGainDb + 3.5f).coerceAtMost(26.0f).toDouble())
+        val subWeightFreq = (effectiveHpf * 1.52).coerceIn(48.0, 90.0)
+        val subWeightGain = (cappedShelfGain * 0.30).coerceIn(0.0, 6.8)
+        val cappedPunchGain = (rawPunchGain * combinedScale + boosterExtraBassDb * 0.45 * intensity).coerceIn(-3.0, 10.5)
 
         // Anchor vocal presence to live low-frequency presence: when the bass section drops down,
         // tuck vocal midrange smoothly backward (-1.6..-0.6 dB) so vocals never jump ahead irritably.

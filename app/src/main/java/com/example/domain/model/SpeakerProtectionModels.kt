@@ -24,7 +24,8 @@ data class ProtectionTelemetry(
 
 data class VolumeEngineState(
     val normalGainPercent: Int = 100,         // 0..100% digital trim
-    val enhancedGainDb: Float = 5.0f,         // 0.0..16.0 dB internal boost
+    val enhancedGainDb: Float = 5.0f,         // 0.0..24.0 dB Volume Enhancer boost
+    val volumeBoosterPercent: Int = 100,      // 0..200% (100% = system max, 101..200% = active Volume + Bass Booster)
     val dynamicLoudnessEnabled: Boolean = true,
     val autoLevelBalanceEnabled: Boolean = true,
     val compressionAmount: Float = 0.42f,     // 0.0..1.0

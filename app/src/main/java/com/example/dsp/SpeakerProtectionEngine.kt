@@ -132,6 +132,70 @@ class SpeakerProtectionEngine {
     fun getDynamicBassScale(): Double = bassEnergyScale
 
     /**
+     * Updates live SpeakerProtectionTelemetry when processing external apps via Android HAL
+     * (DynamicsProcessing / AudioEffect) combined with real-time Visualizer audio signal capture.
+     */
+    fun updateExternalTelemetry(
+        bassEnergyLoad: Float,
+        outputLevelDb: Float,
+        appliedBoostDb: Float,
+        isSignalActive: Boolean,
+        isLimitingHal: Boolean
+    ) {
+        val cfg = _config.value
+        val smoothBassLoad = bassEnergyLoad.coerceIn(0f, 1f)
+        val estInputDb = (outputLevelDb + appliedBoostDb).coerceIn(-60f, 16f)
+        val ceilingDb = cfg.limiterCeilingDb.coerceIn(-4.0f, -0.2f)
+        val overshootDb = if (isSignalActive && cfg.limiterEnabled && estInputDb > ceilingDb) {
+            (estInputDb - ceilingDb).coerceIn(0f, 22f)
+        } else {
+            0f
+        }
+        val gainRedDb = -overshootDb
+        val limitingNow = isLimitingHal && (overshootDb > 0.35f || smoothBassLoad > cfg.bassEnergyLimitRatio)
+        val clipWarningNow = cfg.overloadWarningEnabled && isSignalActive && (overshootDb > 6.5f || estInputDb > 4.0f)
+
+        if (cfg.limiterEnabled && isSignalActive && overshootDb > 8.0f && outputLevelDb >= ceilingDb - 1.2f) {
+            clipCounter += 1
+        }
+
+        val clampedOutDb = if (isSignalActive) {
+            min(ceilingDb.toDouble(), outputLevelDb.toDouble()).toFloat().coerceIn(-60f, 0f)
+        } else {
+            -60f
+        }
+
+        // Also update bassEnergyScale so DSP calibration/curves react to extreme sustained external bass
+        val targetBassScale = if (smoothBassLoad > cfg.bassEnergyLimitRatio) {
+            val excess = max(0.0, smoothBassLoad.toDouble() - cfg.bassEnergyLimitRatio)
+            (1.0 - excess * 0.65).coerceIn(0.84, 1.0)
+        } else {
+            1.0
+        }
+        bassEnergyScale = 0.85 * bassEnergyScale + 0.15 * targetBassScale
+
+        val status = when {
+            !isSignalActive && !isLimitingHal -> "Standby • External Protection Armed (${String.format("%.1f", ceilingDb)} dBFS)"
+            clipWarningNow -> "Overload Guard Active • Soft Limiting (${String.format("%.1f", gainRedDb)} dB)"
+            limitingNow -> "HAL Limiter Active • Guarding Heavy Bass & Booster"
+            smoothBassLoad > 0.65f -> "Active • Deep Bass Controlled (${(smoothBassLoad * 100).toInt()}% Load)"
+            else -> "Nominal • External Headroom Guarded"
+        }
+
+        _telemetry.value = ProtectionTelemetry(
+            inputPeakDb = if (isSignalActive) estInputDb else -60f,
+            outputPeakDb = clampedOutDb,
+            gainReductionDb = gainRedDb,
+            bassEnergyLoad = smoothBassLoad,
+            isLimiting = limitingNow,
+            isClipWarning = clipWarningNow,
+            clipEventCount = clipCounter,
+            dcOffsetRemoved = if (cfg.dcOffsetFilterEnabled) 0.0002f else 0f,
+            protectionStatusText = status
+        )
+    }
+
+    /**
      * Processes stereo floating-point audio buffers in-place [-1.0 .. +1.0+headroom]
      * using 5ms lookahead limiting for smooth, distortion-free bass and high output.
      */

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,7 +35,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +46,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,9 +103,12 @@ fun HomeScreen(
     compatibilityReport: AudioCompatibilityReport,
     visualizerFrame: VisualizerFrame,
     externalMediaState: ExternalMediaSessionState,
+    hasRecordAudioPermission: Boolean = true,
     onToggleBass: (Boolean) -> Unit,
     onBassIntensityChange: (Int) -> Unit,
     onEnhancedGainChange: (Float) -> Unit,
+    onVolumeBoosterChange: (Int) -> Unit = {},
+    onEnableVisualizer: () -> Unit = {},
     onToggleSmartAdaptation: (Boolean) -> Unit,
     onToggleVocalClarity: (Boolean) -> Unit,
     onToggleNightMode: (Boolean) -> Unit,
@@ -108,6 +120,19 @@ fun HomeScreen(
     onNavigateToDevices: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
+    var micGranted by remember { mutableStateOf(hasRecordAudioPermission) }
+    LaunchedEffect(hasRecordAudioPermission) {
+        micGranted = hasRecordAudioPermission
+    }
+    val visualizerPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        micGranted = granted
+        if (granted) {
+            onEnableVisualizer()
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -542,9 +567,106 @@ fun HomeScreen(
             }
         }
 
+        // 200% Volume Booster Card (0-100% System Max + 101-200% Boosted Loudness & Bass)
+        item {
+            val boosterPct = volumeState.volumeBoosterPercent
+            val isBoosted = boosterPct > 100
+            val badgeColor = when {
+                boosterPct >= 170 -> SignalAmber
+                isBoosted -> CyanAccent
+                boosterPct == 100 -> SignalGreen
+                else -> TextSecondary
+            }
+            BassForgePanel(highlighted = isBoosted) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Speed,
+                            contentDescription = "Volume Booster 200 percent",
+                            tint = badgeColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("VOLUME BOOSTER", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ObsidianBlack,
+                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = when {
+                                isBoosted -> "$boosterPct% • BOOSTING BASS + VOL"
+                                boosterPct == 100 -> "100% • SYSTEM MAX"
+                                else -> "$boosterPct% • SYSTEM"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "0–100% matches device max volume • 101–200% overdrive boosts overall loudness AND active deep bass",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+
+                Slider(
+                    value = boosterPct.toFloat(),
+                    onValueChange = { onVolumeBoosterChange(it.roundToInt()) },
+                    valueRange = 0f..200f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = badgeColor,
+                        activeTrackColor = if (isBoosted) badgeColor else ElectricBlue,
+                        inactiveTrackColor = ObsidianBlack
+                    ),
+                    modifier = Modifier.testTag("home_volume_booster_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("0% (Mute)", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text("100% (Sys Max)", style = MaterialTheme.typography.labelSmall, color = SignalGreen)
+                    Text("200% (Overdrive)", style = MaterialTheme.typography.labelSmall, color = SignalAmber)
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(50, 100, 150, 200).forEach { preset ->
+                        QuickModeChip(
+                            label = "$preset%",
+                            selected = boosterPct == preset,
+                            onClick = { onVolumeBoosterChange(preset) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("booster_preset_$preset")
+                        )
+                    }
+                }
+            }
+        }
+
         // Live Spectrum Visualizer
         item {
-            SpectrumVisualizerCard(frame = visualizerFrame)
+            SpectrumVisualizerCard(
+                frame = visualizerFrame,
+                hasRecordAudioPermission = micGranted,
+                onRequestAudioVisualizerPermission = {
+                    visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            )
         }
 
         // Speaker Protection Summary

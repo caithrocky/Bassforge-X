@@ -247,7 +247,7 @@ class AudioCompatibilityManager {
         eqState: EqualizerState,
         volumeState: VolumeEngineState,
         protectionConfig: com.example.domain.model.ProtectionConfig = com.example.domain.model.ProtectionConfig()
-    ) {
+    ): ExternalSyncTelemetry {
         if (!globalMixAttached) {
             attachToExternalGlobalMix()
         }
@@ -255,6 +255,11 @@ class AudioCompatibilityManager {
         val intensity = if (bassState.isEnabled) (bassState.intensityPercent / 100f).coerceIn(0f, 1f) else 0f
         val nightScale = if (bassState.nightMode) 0.65f else 1.0f
         val dpAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && globalDynamics != null
+
+        // Volume Booster 0..200%: 100% is system max, 101..200% boosts loudness AND active bass!
+        val boostFraction = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f)
+        val boosterFullDb = boostFraction * 9.5f
+        val boosterBassExtraDb = if (bassState.isEnabled) boostFraction * 7.5f else 0f
 
         // 1. Sync BassBoost ONLY when DynamicsProcessing is unavailable
         globalBassBoost?.let { bb ->
@@ -265,8 +270,9 @@ class AudioCompatibilityManager {
                     lastBassBoostEnabled = targetEnabled
                 }
                 if (targetEnabled && bb.strengthSupported) {
-                    val strength = (intensity * 900f * nightScale)
-                        .toInt().coerceIn(0, 900).toShort()
+                    val boostedIntensity = (intensity * (1f + boostFraction * 0.25f)).coerceIn(0f, 1f)
+                    val strength = (boostedIntensity * 1000f * nightScale)
+                        .toInt().coerceIn(0, 1000).toShort()
                     if (kotlin.math.abs(strength - lastBassBoostStrength) >= 12) {
                         bb.setStrength(strength)
                         lastBassBoostStrength = strength
@@ -275,74 +281,89 @@ class AudioCompatibilityManager {
             }
         }
 
+        // Compute low-end and total gain targets for HAL DynamicsProcessing
+        val profile = bassState.activeProfile
+        val rawShelf = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
+            bassState.customParams.shelfGainDb
+        } else {
+            profile.maxShelfGainDb
+        }
+        val rawPunch = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
+            bassState.customParams.punchGainDb
+        } else {
+            profile.maxPunchGainDb
+        }
+
+        val cinemaSubExtra = if (bassState.cinemaMode) 2.2f else 0f
+        val subGain = if (bassState.isEnabled) {
+            (((rawShelf * 0.72f + cinemaSubExtra) * intensity + boosterBassExtraDb * 0.55f) * nightScale)
+                .coerceIn(0f, 15.0f)
+        } else 0f
+        val bassPunchGain = if (bassState.isEnabled) {
+            (((rawShelf * 0.42f + rawPunch * 0.40f) * intensity + boosterBassExtraDb * 0.35f) * nightScale)
+                .coerceIn(0f, 11.0f)
+        } else 0f
+        val adaptEnabled = bassState.smartBassAdaptation
+        val bassPostGain = if (bassState.isEnabled) {
+            (((if (adaptEnabled) 7.5f else 4.6f) * intensity + boosterBassExtraDb * 0.65f) * nightScale)
+                .coerceIn(0f, 12.2f)
+        } else 0f
+
+        val normalTrimDb = if (volumeState.normalGainPercent < 100) {
+            (20.0 * kotlin.math.log10((volumeState.normalGainPercent / 100.0).coerceAtLeast(0.05))).toFloat()
+        } else 0f
+        val belowHundredDigitalTrimDb = if (volumeState.volumeBoosterPercent < 100) {
+            // System STREAM_MUSIC already scales 0..100%, apply gentle -3 dB contour near low settings only
+            ((volumeState.volumeBoosterPercent - 100) / 100f) * 3.0f
+        } else 0f
+        val loudnessExtraDb = if (volumeState.dynamicLoudnessEnabled) 1.1f else 0f
+        val autoLevelDb = if (volumeState.autoLevelBalanceEnabled) 0.7f else 0f
+        val inputGainDb = (volumeState.enhancedGainDb * 0.48f + boosterFullDb + loudnessExtraDb + autoLevelDb + normalTrimDb + belowHundredDigitalTrimDb)
+            .coerceIn(-12f, 18.5f)
+
         // 2. Sync DynamicsProcessing (API 28+): split-band MBC prevents vocal surges + smooth soft Limiter
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             globalDynamics?.let { dp ->
                 runCatching {
-                    val active = bassState.isEnabled || eqState.isEnabled || volumeState.enhancedGainDb > 0.2f
+                    val active = bassState.isEnabled || eqState.isEnabled ||
+                        volumeState.enhancedGainDb > 0.2f || volumeState.volumeBoosterPercent > 100
                     if (lastDpActive != active) {
                         dp.enabled = active
                         lastDpActive = active
                     }
                     if (active) {
-                        val normalTrimDb = if (volumeState.normalGainPercent < 100) {
-                            (20.0 * kotlin.math.log10((volumeState.normalGainPercent / 100.0).coerceAtLeast(0.05))).toFloat()
-                        } else 0f
-                        // Keep broadband inputGain moderate so bass hits do not pump vocals via the master Limiter.
-                        val loudnessExtraDb = if (volumeState.dynamicLoudnessEnabled) 0.9f else 0f
-                        val autoLevelDb = if (volumeState.autoLevelBalanceEnabled) 0.6f else 0f
-                        val inputGainDb = (volumeState.enhancedGainDb * 0.44f + loudnessExtraDb + autoLevelDb + normalTrimDb)
-                            .coerceIn(-12f, 11.2f)
                         if (lastDpInputGainDb.isNaN() || kotlin.math.abs(inputGainDb - lastDpInputGainDb) >= 0.25f) {
                             dp.setInputGainAllChannelsTo(inputGainDb)
                             lastDpInputGainDb = inputGainDb
                         }
 
                         // PreEq + Adaptive Split-Band MBC
-                        val profile = bassState.activeProfile
-                        val rawShelf = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
-                            bassState.customParams.shelfGainDb
-                        } else {
-                            profile.maxShelfGainDb
-                        }
-                        val rawPunch = if (profile == com.example.domain.model.BassProfile.CUSTOM_BASS) {
-                            bassState.customParams.punchGainDb
-                        } else {
-                            profile.maxPunchGainDb
-                        }
-                        val bassKey = "${bassState.isEnabled}:${profile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${bassState.cinemaMode}:${bassState.smartBassAdaptation}:${bassState.smartVocalClarity}:${rawShelf}:${rawPunch}:${volumeState.dynamicLoudnessEnabled}:${volumeState.autoLevelBalanceEnabled}:${volumeState.enhancedGainDb > 2f}"
+                        val bassKey = "${bassState.isEnabled}:${profile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${bassState.cinemaMode}:${bassState.smartBassAdaptation}:${bassState.smartVocalClarity}:${rawShelf}:${rawPunch}:${volumeState.dynamicLoudnessEnabled}:${volumeState.autoLevelBalanceEnabled}:${volumeState.enhancedGainDb > 2f}:${volumeState.volumeBoosterPercent}"
                         if (lastDpBassKey != bassKey) {
                             lastDpBassKey = bassKey
-                            val cinemaSubExtra = if (bassState.cinemaMode) 1.5f else 0f
-                            val subGain = if (bassState.isEnabled) ((rawShelf * 0.62f + cinemaSubExtra) * intensity * nightScale).coerceIn(0f, 10.5f) else 0f
-                            val bassPunchGain = if (bassState.isEnabled) ((rawShelf * 0.30f + rawPunch * 0.28f) * intensity * nightScale).coerceIn(0f, 5.5f) else 0f
-                            val mudCut = if (bassState.isEnabled) (profile.mudCutDb * 0.70f * intensity).coerceIn(-3.8f, 0f) else 0f
+                            val mudCut = if (bassState.isEnabled) (profile.mudCutDb * 0.75f * intensity).coerceIn(-4.2f, 0f) else 0f
 
-                            // Gently warm down 1.6 kHz and 3.6 kHz vocal midrange so vocals never feel sharp/piercing
-                            val upperMidTuck = if (bassState.isEnabled) -1.6f else 0f
+                            // Gently warm down 1.6 kHz and 3.6 kHz vocal midrange so boosted bass dominates cleanly
+                            val upperMidTuck = if (bassState.isEnabled) -1.8f else 0f
                             val presenceTuck = if (bassState.isEnabled) {
-                                if (bassState.smartVocalClarity) -0.3f else -1.8f
+                                if (bassState.smartVocalClarity) -0.4f else -2.0f
                             } else 0f
 
-                            dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassState.isEnabled, 52f, subGain))
-                            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassState.isEnabled, 108f, bassPunchGain))
-                            dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(bassState.isEnabled, 270f, mudCut))
+                            dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassState.isEnabled, 50f, subGain))
+                            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassState.isEnabled, 102f, bassPunchGain))
+                            dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(bassState.isEnabled, 265f, mudCut))
                             dp.setPreEqBandAllChannelsTo(3, DynamicsProcessing.EqBand(bassState.isEnabled, 1600f, upperMidTuck))
                             dp.setPreEqBandAllChannelsTo(4, DynamicsProcessing.EqBand(bassState.isEnabled, 3600f, presenceTuck))
 
-                            // MBC Band 0 (0..190Hz): carries dedicated warm bass lift independent of vocal band
-                            val adaptEnabled = bassState.smartBassAdaptation
-                            val bassPostGain = if (bassState.isEnabled) {
-                                ((if (adaptEnabled) 4.8f else 2.6f) * intensity * nightScale).coerceIn(0f, 5.6f)
-                            } else 0f
+                            // MBC Band 0 (0..195Hz): carries massive smooth bass + Volume Booster bass lift
                             dp.setMbcBandAllChannelsTo(
                                 0,
                                 DynamicsProcessing.MbcBand(
                                     bassState.isEnabled,
-                                    190f,
+                                    195f,
                                     18f,
                                     210f,
-                                    if (adaptEnabled) 1.65f else 1.45f,
+                                    if (adaptEnabled) 1.55f else 1.40f,
                                     if (adaptEnabled) -24f else -16f,
                                     10f,
                                     -75f,
@@ -352,11 +373,13 @@ class AudioCompatibilityManager {
                                 )
                             )
 
-                            // MBC Band 1 (190..20000Hz): steady vocal/midrange ceiling prevents vocals rising when bass stops
-                            val vocalBandActive = bassState.isEnabled || volumeState.autoLevelBalanceEnabled || volumeState.enhancedGainDb > 2f
-                            val vocalPostGain = if (bassState.isEnabled) {
-                                if (bassState.smartVocalClarity) -1.2f else -2.8f
+                            // MBC Band 1 (195..20000Hz): holds vocal ceiling steady while boosting smoothly above 100%
+                            val vocalBandActive = bassState.isEnabled || volumeState.autoLevelBalanceEnabled ||
+                                volumeState.enhancedGainDb > 2f || volumeState.volumeBoosterPercent > 100
+                            val baseVocalPost = if (bassState.isEnabled) {
+                                if (bassState.smartVocalClarity) -1.5f else -3.2f
                             } else 0f
+                            val vocalPostGain = (baseVocalPost + boostFraction * 3.5f).coerceIn(-4f, 3.5f)
                             dp.setMbcBandAllChannelsTo(
                                 1,
                                 DynamicsProcessing.MbcBand(
@@ -364,7 +387,7 @@ class AudioCompatibilityManager {
                                     20000f,
                                     10f,
                                     280f,
-                                    3.8f,
+                                    3.6f,
                                     -26f,
                                     8f,
                                     -75f,
@@ -389,9 +412,8 @@ class AudioCompatibilityManager {
                             }
                         }
 
-                        // Smooth Limiter (1.5 ms attack, 260 ms release, 5.5:1 soft ratio, -1.8 dBFS ceiling)
-                        // prevents both DAC clipping scratches and fast 0.35ms envelope pumping
-                        val halCeilingDb = protectionConfig.limiterCeilingDb.coerceIn(-4.0f, -1.8f)
+                        // Smooth Limiter guards amplified Volume Booster & sub-bass headroom without scratching
+                        val halCeilingDb = protectionConfig.limiterCeilingDb.coerceIn(-4.0f, -1.6f)
                         val limKey = "${protectionConfig.limiterEnabled}:$halCeilingDb"
                         if (lastDpLimiterKey != limKey) {
                             val limiter = DynamicsProcessing.Limiter(
@@ -419,7 +441,7 @@ class AudioCompatibilityManager {
                 val targetMb = if (dpAvailable) {
                     0
                 } else {
-                    (volumeState.enhancedGainDb * 60f + extraContour).toInt().coerceIn(0, 1050)
+                    (volumeState.enhancedGainDb * 60f + boostFraction * 700f + extraContour).toInt().coerceIn(0, 1650)
                 }
                 val wantEnabled = !dpAvailable && targetMb > 25
                 if (lastLoudnessEnabled != wantEnabled) {
@@ -441,7 +463,7 @@ class AudioCompatibilityManager {
                     eq.enabled = shouldEnableEq
                     lastHalEqEnabled = shouldEnableEq
                 }
-                val halKey = "${shouldEnableEq}:${dpAvailable}:${bassState.isEnabled}:${bassState.activeProfile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${eqState.isEnabled}:${eqState.bandGainsDb.joinToString(",")}"
+                val halKey = "${shouldEnableEq}:${dpAvailable}:${bassState.isEnabled}:${bassState.activeProfile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${volumeState.volumeBoosterPercent}:${eqState.isEnabled}:${eqState.bandGainsDb.joinToString(",")}"
                 if (shouldEnableEq && lastHalEqKey != halKey) {
                     lastHalEqKey = halKey
                     val numBands = eq.numberOfBands.toInt()
@@ -452,7 +474,8 @@ class AudioCompatibilityManager {
                         val centerHz = eq.getCenterFreq(b.toShort()) / 1000f
                         var totalDb = if (eqState.isEnabled) sampleGainAtFreq(centerHz, eqState) else 0f
                         if (!dpAvailable && bassState.isEnabled) {
-                            totalDb += sampleExternalBassCurveDb(centerHz, bassState, intensity * nightScale)
+                            totalDb += sampleExternalBassCurveDb(centerHz, bassState, intensity * nightScale) +
+                                if (centerHz <= 160f) boosterBassExtraDb * 0.6f else 0f
                         }
                         val mb = (totalDb * 100f).toInt().coerceIn(minMb, maxMb).toShort()
                         eq.setBandLevel(b.toShort(), mb)
@@ -460,7 +483,24 @@ class AudioCompatibilityManager {
                 }
             }
         }
+
+        val totalAppliedGainDb = (inputGainDb + (subGain + bassPostGain) * 0.45f).coerceAtLeast(0f)
+        val estimatedBassRatio = if (bassState.isEnabled) {
+            ((subGain + bassPostGain) / 28f).coerceIn(0.15f, 0.92f)
+        } else 0.1f
+
+        return ExternalSyncTelemetry(
+            appliedBoostDb = totalAppliedGainDb,
+            configuredBassLoad = estimatedBassRatio,
+            isLimitingActive = protectionConfig.limiterEnabled && (bassState.isEnabled || volumeState.enhancedGainDb > 0.2f || volumeState.volumeBoosterPercent > 100)
+        )
     }
+
+    data class ExternalSyncTelemetry(
+        val appliedBoostDb: Float = 0f,
+        val configuredBassLoad: Float = 0f,
+        val isLimitingActive: Boolean = false
+    )
 
     private fun sampleExternalBassCurveDb(
         freqHz: Float,

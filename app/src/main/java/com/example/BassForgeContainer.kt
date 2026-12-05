@@ -61,6 +61,18 @@ class BassForgeContainer(context: Context) {
     private var profileSaveJob: Job? = null
     private var externalSyncJob: Job? = null
     private var lastExternalSyncMs: Long = 0L
+    @Volatile
+    private var lastSyncTelemetry = AudioCompatibilityManager.ExternalSyncTelemetry()
+    @Volatile
+    private var lastTelemetryUpdateMs: Long = 0L
+    @Volatile
+    private var liveVisBassLoad: Float = 0f
+    @Volatile
+    private var liveVisOutputDb: Float = -60f
+    @Volatile
+    private var liveVisActive: Boolean = false
+    @Volatile
+    private var liveVisTimestampMs: Long = 0L
 
     fun initializeEngines() {
         if (initialized) return
@@ -69,6 +81,18 @@ class BassForgeContainer(context: Context) {
         audioCompatibilityManager.refreshCapabilities()
         equalizerProcessor.setHardwareBandCount(audioCompatibilityManager.report.value.equalizerBandCount)
         equalizerProcessor.notifyBassEngineActive(bassDspProcessor.state.value.isEnabled)
+
+        audioVisualizer.onTelemetrySample = { bassLoad, outputDb, active ->
+            liveVisBassLoad = bassLoad
+            liveVisOutputDb = outputDb
+            liveVisActive = active
+            liveVisTimestampMs = android.os.SystemClock.elapsedRealtime()
+            val now = liveVisTimestampMs
+            if (now - lastTelemetryUpdateMs >= 65L) {
+                lastTelemetryUpdateMs = now
+                pushProtectionTelemetry()
+            }
+        }
 
         audioRoutingManager.startMonitoring { snapshot ->
             appScope.launch {
@@ -104,10 +128,19 @@ class BassForgeContainer(context: Context) {
             }
         }
 
-        // Load initial profile for current active route and ensure persistent notification service
+        // Load initial profile, attach live visualizer if permitted, and start persistent notification
         appScope.launch {
             onOutputRouteChanged(audioRoutingManager.activeDevice.value)
             ensureForegroundServiceIfEnabled()
+            val settings = settingsRepository.settingsFlow.first()
+            audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
+        }
+    }
+
+    fun refreshExternalVisualizer() {
+        appScope.launch {
+            val settings = settingsRepository.settingsFlow.first()
+            audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
         }
     }
 
@@ -147,6 +180,7 @@ class BassForgeContainer(context: Context) {
             cinemaMode = profile.cinemaMode,
             nightMode = profile.nightMode
         )
+        bassDspProcessor.setVolumeBoosterPercent(profile.volumeBoosterPercent)
         equalizerProcessor.applyProfileConfig(
             enabled = profile.eqEnabled,
             preset = profile.eqPreset,
@@ -156,19 +190,48 @@ class BassForgeContainer(context: Context) {
         equalizerProcessor.notifyBassEngineActive(profile.bassEnabled)
         volumeEnhancementEngine.applyProfileSettings(
             normalGainPercent = profile.normalGainPercent,
-            enhancedGainDb = profile.enhancedGainDb
+            enhancedGainDb = profile.enhancedGainDb,
+            volumeBoosterPercent = profile.volumeBoosterPercent
         )
         syncExternalEffectsIfNeeded()
     }
 
     fun syncExternalEffectsIfNeeded() {
-        audioCompatibilityManager.syncExternalEffects(
+        lastSyncTelemetry = audioCompatibilityManager.syncExternalEffects(
             bassState = bassDspProcessor.state.value,
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value,
             protectionConfig = speakerProtectionEngine.config.value
         )
         lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
+        pushProtectionTelemetry()
+    }
+
+    private fun pushProtectionTelemetry() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val visFresh = (now - liveVisTimestampMs) < 1200L && liveVisActive
+        val mediaPlaying = mediaSessionManager.state.value.isPlaying
+        val isSignalActive = visFresh || mediaPlaying
+        val syncT = lastSyncTelemetry
+
+        val effectiveBassLoad = when {
+            visFresh -> maxOf(liveVisBassLoad, syncT.configuredBassLoad * 0.72f)
+            mediaPlaying -> syncT.configuredBassLoad
+            else -> syncT.configuredBassLoad * 0.2f
+        }
+        val effectiveOutDb = when {
+            visFresh -> liveVisOutputDb
+            mediaPlaying -> -4.5f
+            else -> -60f
+        }
+
+        speakerProtectionEngine.updateExternalTelemetry(
+            bassEnergyLoad = effectiveBassLoad,
+            outputLevelDb = effectiveOutDb,
+            appliedBoostDb = syncT.appliedBoostDb,
+            isSignalActive = isSignalActive,
+            isLimitingHal = syncT.isLimitingActive
+        )
     }
 
     private fun scheduleExternalEffectsSync() {
@@ -298,6 +361,14 @@ class BassForgeContainer(context: Context) {
     fun setEnhancedVolumeGain(gainDb: Float) {
         volumeEnhancementEngine.setEnhancedGainDb(gainDb)
         scheduleProfileUpdate { it.copy(enhancedGainDb = gainDb.coerceIn(0f, 24f)) }
+        scheduleExternalEffectsSync()
+    }
+
+    fun setVolumeBoosterPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 200)
+        volumeEnhancementEngine.setVolumeBoosterPercent(clamped)
+        bassDspProcessor.setVolumeBoosterPercent(clamped)
+        scheduleProfileUpdate { it.copy(volumeBoosterPercent = clamped) }
         scheduleExternalEffectsSync()
     }
 

@@ -125,6 +125,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             bassProfile = BassProfile.DEEP_BASS,
             bassIntensityPercent = defaultIntensity,
             enhancedGainDb = defaultGainDb,
+            volumeBoosterPercent = 100,
             normalGainPercent = 100,
             eqEnabled = false, // Equalizer strictly OFF by default
             eqPreset = EqPreset.FLAT,
@@ -162,6 +163,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             bassProfile = profile,
             bassIntensityPercent = bassIntensityPercent,
             enhancedGainDb = enhancedGainDb,
+            volumeBoosterPercent = volumeBoosterPercent.coerceIn(0, 200),
             normalGainPercent = normalGainPercent,
             eqEnabled = eqEnabled,
             eqPreset = preset,
@@ -194,6 +196,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             bassProfileName = bassProfile.name,
             bassIntensityPercent = bassIntensityPercent,
             enhancedGainDb = enhancedGainDb,
+            volumeBoosterPercent = volumeBoosterPercent,
             normalGainPercent = normalGainPercent,
             eqEnabled = eqEnabled,
             eqPresetName = eqPreset.name,

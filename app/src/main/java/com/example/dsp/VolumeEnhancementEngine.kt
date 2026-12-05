@@ -61,6 +61,31 @@ class VolumeEnhancementEngine(
         _state.value = _state.value.copy(enhancedGainDb = gainDb.coerceIn(0f, 24f))
     }
 
+    /**
+     * Controls the 0%..200% Volume Booster:
+     * - 0%..100% scales Android's actual hardware STREAM_MUSIC volume up to 100% system max.
+     * - 101%..200% locks STREAM_MUSIC at system max (100%) and applies smooth booster gain
+     *   for both overall volume and active bass enhancement.
+     */
+    fun setVolumeBoosterPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 200)
+        _state.value = _state.value.copy(volumeBoosterPercent = clamped)
+        val mgr = audioManager ?: return
+        runCatching {
+            val maxVol = max(1, mgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+            val targetStreamVol = if (clamped >= 100) {
+                maxVol
+            } else {
+                kotlin.math.round((clamped / 100f) * maxVol).toInt().coerceIn(0, maxVol)
+            }
+            mgr.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
+            _state.value = _state.value.copy(
+                systemVolumeCurrent = mgr.getStreamVolume(AudioManager.STREAM_MUSIC),
+                systemVolumeMax = maxVol
+            )
+        }
+    }
+
     fun setDynamicLoudness(enabled: Boolean) {
         _state.value = _state.value.copy(dynamicLoudnessEnabled = enabled)
     }
@@ -73,10 +98,15 @@ class VolumeEnhancementEngine(
         _state.value = _state.value.copy(compressionAmount = amount.coerceIn(0f, 1f))
     }
 
-    fun applyProfileSettings(normalGainPercent: Int, enhancedGainDb: Float) {
+    fun applyProfileSettings(
+        normalGainPercent: Int,
+        enhancedGainDb: Float,
+        volumeBoosterPercent: Int = _state.value.volumeBoosterPercent
+    ) {
         _state.value = _state.value.copy(
             normalGainPercent = normalGainPercent.coerceIn(0, 100),
-            enhancedGainDb = enhancedGainDb.coerceIn(0f, 24f)
+            enhancedGainDb = enhancedGainDb.coerceIn(0f, 24f),
+            volumeBoosterPercent = volumeBoosterPercent.coerceIn(0, 200)
         )
     }
 
@@ -87,9 +117,9 @@ class VolumeEnhancementEngine(
     }
 
     /**
-     * Applies normal trim, enhanced gain (+0..24 dB), dynamic loudness, auto-level balancing,
-     * and smooth envelope density cleanly with 100% linear sample gain (zero harmonic fuzz)
-     * before the SpeakerProtectionEngine lookahead limiter.
+     * Applies normal trim, enhanced gain (+0..24 dB), 200% Volume Booster (+0..12 dB above 100%),
+     * dynamic loudness, auto-level balancing, and smooth envelope density cleanly with 100% linear
+     * sample gain before the SpeakerProtectionEngine lookahead limiter.
      */
     fun processStereoBuffer(left: DoubleArray, right: DoubleArray, frameCount: Int) {
         if (frameCount <= 0) return
@@ -97,6 +127,8 @@ class VolumeEnhancementEngine(
 
         val normalLinear = (st.normalGainPercent / 100.0).coerceIn(0.0, 1.0)
         val enhancedLinear = 10.0.pow(st.enhancedGainDb.coerceIn(0f, 24f) / 20.0)
+        val boosterOverdriveDb = ((st.volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 12.0
+        val boosterLinear = 10.0.pow(boosterOverdriveDb / 20.0)
 
         var sumSq = 0.0
         for (i in 0 until frameCount) {
@@ -133,7 +165,7 @@ class VolumeEnhancementEngine(
             1.0
         }
 
-        val targetTotalGain = normalLinear * enhancedLinear * agcGain * loudnessFactor * densityFactor
+        val targetTotalGain = normalLinear * enhancedLinear * boosterLinear * agcGain * loudnessFactor * densityFactor
         for (i in 0 until frameCount) {
             smoothedGainLinear += gainAlpha * (targetTotalGain - smoothedGainLinear)
             left[i] = left[i] * smoothedGainLinear
