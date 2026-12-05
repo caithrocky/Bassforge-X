@@ -7,9 +7,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -19,7 +22,9 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -28,11 +33,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +56,7 @@ import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.BassForgeTheme
+import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DeepSlate
 import com.example.ui.theme.ElectricBlue
@@ -159,38 +165,43 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!useNavigationRail) {
-                    NavigationBar(
-                        containerColor = DeepSlate,
-                        contentColor = TextPrimary,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        BassForgeRoute.entries.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(dest) },
-                                icon = {
-                                    Icon(
-                                        imageVector = dest.icon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = CyanAccent,
-                                    selectedTextColor = CyanAccent,
-                                    indicatorColor = ElectricBlue.copy(alpha = 0.22f),
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag("nav_${dest.route}")
-                            )
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                        NavigationBar(
+                            containerColor = DeepSlate,
+                            contentColor = TextPrimary,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            BassForgeRoute.entries.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(dest) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = dest.icon,
+                                            contentDescription = dest.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = dest.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = CyanAccent,
+                                        selectedTextColor = CyanAccent,
+                                        indicatorColor = ElectricBlue.copy(alpha = 0.22f),
+                                        unselectedIconColor = TextMuted,
+                                        unselectedTextColor = TextMuted
+                                    ),
+                                    modifier = Modifier.testTag("nav_${dest.route}")
+                                )
+                            }
                         }
                     }
                 }
@@ -206,6 +217,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                         containerColor = DeepSlate,
                         contentColor = TextPrimary
                     ) {
+                        Spacer(Modifier.height(8.dp))
                         BassForgeRoute.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationRailItem(
@@ -214,7 +226,14 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                                 icon = {
                                     Icon(imageVector = dest.icon, contentDescription = dest.label)
                                 },
-                                label = { Text(dest.label) },
+                                label = {
+                                    Text(
+                                        text = dest.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = CyanAccent,
                                     selectedTextColor = CyanAccent,
@@ -226,6 +245,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             )
                         }
                     }
+                    VerticalDivider(thickness = 1.dp, color = CardBorder)
                 }
 
                 NavHost(

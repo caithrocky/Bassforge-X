@@ -9,19 +9,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -30,23 +39,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.audio.BluetoothConnectionState
 import com.example.data.AppSettings
 import com.example.domain.model.AudioCompatibilityReport
 import com.example.domain.model.ExternalMediaSessionState
 import com.example.ui.components.BassForgePanel
+import com.example.ui.components.ConsoleSectionHeader
+import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.theme.CardBorder
+import com.example.ui.theme.ConsoleRecess
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalRed
+import com.example.ui.theme.SilverBorder
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -93,9 +108,10 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(ObsidianBlack),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Permissions Onboarding & Direct System Shortcuts
+        // 1. Permissions Onboarding & Direct System Shortcuts
         item {
             BassForgePanel {
                 Text("PERMISSIONS & ANDROID ACCESS", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
@@ -106,6 +122,12 @@ fun SettingsScreen(
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(12.dp))
+                ConsoleSectionHeader(
+                    title = "SYSTEM ACCESS STATUS",
+                    icon = Icons.Rounded.Security,
+                    iconTint = ElectricBlue
+                )
+                Spacer(Modifier.height(8.dp))
 
                 PermissionRow(
                     title = "Bluetooth Audio Monitoring",
@@ -179,7 +201,7 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
                         runCatching {
@@ -190,17 +212,25 @@ fun SettingsScreen(
                             context.startActivity(intent)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SilverBorder.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("Open App System Settings", color = TextPrimary)
                 }
             }
         }
 
-        // Automation & Background Operation
+        // 2. Automation & Background Operation
         item {
             BassForgePanel {
-                Text("AUTOMATION & BACKGROUND ENGINE", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                ConsoleSectionHeader(
+                    title = "AUTOMATION & BACKGROUND ENGINE",
+                    icon = Icons.Rounded.Tune,
+                    iconTint = CyanAccent
+                )
                 Spacer(Modifier.height(8.dp))
                 SettingToggleRow(
                     title = "Auto-Activate on Bluetooth Playback",
@@ -208,18 +238,21 @@ fun SettingsScreen(
                     checked = settings.autoActivateOnBluetooth,
                     onCheckedChange = onAutoActivateBtChange
                 )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
                 SettingToggleRow(
                     title = "Auto-Restore Speaker Profiles",
                     subtitle = "Loads saved DSP & protection settings per speaker",
                     checked = settings.autoRestoreSpeakerProfile,
                     onCheckedChange = onAutoRestoreProfileChange
                 )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
                 SettingToggleRow(
                     title = "Active Background Control Notification",
                     subtitle = "Shows a persistent ON/OFF notification while BASSFORGE X is turned ON and active in the background",
                     checked = settings.foregroundServiceEnabled,
                     onCheckedChange = onForegroundServiceChange
                 )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
                 SettingToggleRow(
                     title = "External App Spectrum Capture",
                     subtitle = "Use Android Visualizer API when external music apps play",
@@ -235,20 +268,24 @@ fun SettingsScreen(
             }
         }
 
-        // Real-Time Hardware & OS Compatibility Report
+        // 3. Real-Time Hardware & OS Compatibility Report
         item {
             BassForgePanel(highlighted = true) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("REAL-TIME COMPATIBILITY REPORT", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                    TextButton(onClick = onRefreshTelemetry) {
-                        Text("Re-Probe HAL", color = CyanAccent)
+                ConsoleSectionHeader(
+                    title = "REAL-TIME COMPATIBILITY REPORT",
+                    icon = Icons.Rounded.Memory,
+                    iconTint = CyanAccent,
+                    trailing = {
+                        TextButton(
+                            onClick = onRefreshTelemetry,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Re-Probe HAL", color = CyanAccent)
+                        }
                     }
-                }
+                )
 
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "${compatibilityReport.deviceManufacturer} ${compatibilityReport.deviceModel} • Android ${compatibilityReport.androidVersion} (API ${compatibilityReport.apiLevel})",
                     style = MaterialTheme.typography.labelMedium,
@@ -265,24 +302,25 @@ fun SettingsScreen(
                 compatibilityReport.effects.forEach { item ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = ObsidianBlack,
+                        color = ConsoleRecess,
                         border = BorderStroke(1.dp, CardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(item.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text(
+                                ConsoleStatusPill(
                                     text = if (item.attachedToSession) "ATTACHED" else if (item.isAvailable) "AVAILABLE" else "UNAVAILABLE",
-                                    style = MaterialTheme.typography.labelSmall,
                                     color = if (item.attachedToSession) SignalGreen else if (item.isAvailable) ElectricBlue else SignalAmber
                                 )
                             }
+                            Spacer(Modifier.height(4.dp))
                             Text(item.notes, style = MaterialTheme.typography.bodySmall, color = TextMuted)
                         }
                     }
@@ -297,11 +335,55 @@ fun SettingsScreen(
             }
         }
 
-        // Safety Disclaimer & Reset Options
+        // 4. App Version & Release Build Identity
         item {
             BassForgePanel {
-                Text("SAFETY & RESET", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Spacer(Modifier.height(6.dp))
+                ConsoleSectionHeader(
+                    title = "APP VERSION & UPDATE STATUS",
+                    icon = Icons.Rounded.Info,
+                    iconTint = ElectricBlue,
+                    trailing = {
+                        ConsoleStatusPill(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            color = SignalGreen
+                        )
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    InfoCell(
+                        label = "RELEASE VERSION",
+                        value = "BASSFORGE X ${BuildConfig.VERSION_NAME}",
+                        modifier = Modifier.weight(1f)
+                    )
+                    InfoCell(
+                        label = "BUILD CODE",
+                        value = "Build #${BuildConfig.VERSION_CODE}",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                InfoCell(
+                    label = "UPDATE & SIGNATURE COMPATIBILITY",
+                    value = "${BuildConfig.APPLICATION_ID} • Preserves user profiles across signed release updates",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // 5. Safety Disclaimer & Reset Options
+        item {
+            BassForgePanel {
+                ConsoleSectionHeader(
+                    title = "SAFETY & FACTORY RESET",
+                    icon = Icons.Rounded.Warning,
+                    iconTint = SignalAmber
+                )
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.speaker_safety_disclaimer),
                     style = MaterialTheme.typography.bodySmall,
@@ -314,15 +396,21 @@ fun SettingsScreen(
                 ) {
                     OutlinedButton(
                         onClick = onResetProtectionCounters,
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, SilverBorder.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Clear Clip Log", color = TextPrimary)
                     }
                     Button(
                         onClick = onResetAllSettings,
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SignalRed, contentColor = TextPrimary),
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("reset_all_settings_button")
                     ) {
                         Text("Factory Reset")
@@ -330,6 +418,25 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InfoCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(ConsoleRecess)
+            .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Spacer(Modifier.height(2.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
     }
 }
 
@@ -343,8 +450,8 @@ private fun PermissionRow(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = ObsidianBlack,
-        border = BorderStroke(1.dp, if (granted) SignalGreen.copy(alpha = 0.4f) else CardBorder),
+        color = ConsoleRecess,
+        border = BorderStroke(1.dp, if (granted) SignalGreen.copy(alpha = 0.42f) else CardBorder),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
@@ -355,21 +462,26 @@ private fun PermissionRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f))
                 Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                ConsoleStatusPill(
                     text = if (granted) "GRANTED" else "NEEDED",
-                    style = MaterialTheme.typography.labelSmall,
                     color = if (granted) SignalGreen else SignalAmber
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(description, style = MaterialTheme.typography.bodySmall, color = TextMuted)
             if (!granted) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onAction,
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
-                    modifier = Modifier.height(40.dp)
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(actionLabel, style = MaterialTheme.typography.labelMedium)
                 }
