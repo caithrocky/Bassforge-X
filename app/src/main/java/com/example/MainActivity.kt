@@ -18,7 +18,6 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -50,7 +49,6 @@ import com.example.ui.screens.BassEngineScreen
 import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.MusicPlayerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.BassForgeTheme
 import com.example.ui.theme.CyanAccent
@@ -68,7 +66,6 @@ enum class BassForgeRoute(
     HOME("home", "Home", Icons.Rounded.Home),
     BASS_ENGINE("bass_engine", "Bass", Icons.Rounded.GraphicEq),
     EQUALIZER("equalizer", "EQ", Icons.Rounded.Equalizer),
-    PLAYER("player", "Player", Icons.Rounded.LibraryMusic),
     DEVICES("devices", "Devices", Icons.Rounded.Bluetooth),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
@@ -121,10 +118,6 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
     val compatibilityReport by vm.compatibilityReport.collectAsStateWithLifecycle()
     val visualizerFrame by vm.visualizerFrame.collectAsStateWithLifecycle()
     val externalMediaState by vm.externalMediaState.collectAsStateWithLifecycle()
-    val internalPlayerState by vm.internalPlayerState.collectAsStateWithLifecycle()
-    val localTracks by vm.localTracks.collectAsStateWithLifecycle()
-    val libraryScanState by vm.libraryScanState.collectAsStateWithLifecycle()
-    val playlists by vm.playlists.collectAsStateWithLifecycle()
     val appSettings by vm.appSettings.collectAsStateWithLifecycle()
 
     LaunchedEffect(currentRoute) {
@@ -239,8 +232,6 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             compatibilityReport = compatibilityReport,
                             visualizerFrame = visualizerFrame,
                             externalMediaState = externalMediaState,
-                            internalPlayerState = internalPlayerState,
-                            localTrackCount = localTracks.size,
                             onToggleBass = vm::toggleBass,
                             onBassIntensityChange = vm::setBassIntensity,
                             onEnhancedGainChange = vm::setEnhancedGainDb,
@@ -248,20 +239,10 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onToggleVocalClarity = vm::setSmartVocalClarity,
                             onToggleNightMode = vm::setNightMode,
                             onToggleCinemaMode = vm::setCinemaMode,
-                            onMediaPlayPause = {
-                                if (internalPlayerState.currentTrack != null) vm.toggleInternalPlayPause()
-                                else vm.toggleExternalPlayPause()
-                            },
-                            onMediaNext = {
-                                if (internalPlayerState.currentTrack != null) vm.internalNext()
-                                else vm.externalNext()
-                            },
-                            onMediaPrev = {
-                                if (internalPlayerState.currentTrack != null) vm.internalPrev()
-                                else vm.externalPrev()
-                            },
+                            onMediaPlayPause = vm::toggleExternalPlayPause,
+                            onMediaNext = vm::externalNext,
+                            onMediaPrev = vm::externalPrev,
                             onNavigateToBassEngine = { navigateTo(BassForgeRoute.BASS_ENGINE) },
-                            onNavigateToPlayer = { navigateTo(BassForgeRoute.PLAYER) },
                             onNavigateToDevices = { navigateTo(BassForgeRoute.DEVICES) },
                             onNavigateToSettings = { navigateTo(BassForgeRoute.SETTINGS) }
                         )
@@ -304,30 +285,6 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onSelectBandMode = vm::setEqBandMode,
                             onSelectPreset = vm::selectEqPreset,
                             onBandGainChange = vm::setEqBandGain
-                        )
-                    }
-
-                    composable(BassForgeRoute.PLAYER.route) {
-                        MusicPlayerScreen(
-                            playerState = internalPlayerState,
-                            tracks = localTracks,
-                            playlists = playlists,
-                            scanState = libraryScanState,
-                            shouldAutoPromptPermission = !vm.hasAutoPromptedAudioPermission,
-                            onMarkPermissionPrompted = { vm.hasAutoPromptedAudioPermission = true },
-                            onScanDeviceAudio = vm::scanDeviceAudioLibrary,
-                            onImportFiles = vm::importAudioUris,
-                            onImportFolder = vm::importAudioFolder,
-                            onPlayTrack = { track, queue -> vm.playLocalTrack(track, queue) },
-                            onPlayAll = { list -> vm.playAllLocalTracks(list) },
-                            onRemoveTrack = vm::removeLocalTrack,
-                            onTogglePlayPause = vm::toggleInternalPlayPause,
-                            onNext = vm::internalNext,
-                            onPrev = vm::internalPrev,
-                            onSeek = vm::internalSeek,
-                            onCreatePlaylist = vm::createPlaylist,
-                            onPlayPlaylist = vm::playPlaylist,
-                            onDeletePlaylist = vm::deletePlaylist
                         )
                     }
 

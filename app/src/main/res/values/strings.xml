@@ -2,13 +2,12 @@
     <string name="app_name">BASSFORGE X</string>
     <string name="notification_listener_label">BASSFORGE X Media Session Monitor</string>
     <string name="notification_channel_playback">BASSFORGE X Audio Engine</string>
-    <string name="notification_channel_playback_desc">Active playback controls and quick bass enhancement toggle</string>
+    <string name="notification_channel_playback_desc">Persistent quick ON/OFF control for BASSFORGE X audio processing</string>
     <string name="nav_home">Home</string>
     <string name="nav_bass">Bass Engine</string>
     <string name="nav_eq">Equalizer</string>
-    <string name="nav_player">Player</string>
     <string name="nav_devices">Devices</string>
     <string name="nav_settings">Settings</string>
     <string name="speaker_safety_disclaimer">Physical speaker limitations apply. Excessive excursion or sustained overload can still distort or stress small drivers despite active limiting.</string>
-    <string name="external_audio_limitation_note">Android restricts modifying another app\'s audio stream globally on many devices. When system-wide AudioEffects are restricted by your device HAL, use BASSFORGE X\'s built-in Offline Player for full custom DSP processing.</string>
+    <string name="external_audio_limitation_note">BASSFORGE X enhances external music apps using Android system AudioEffect &amp; DynamicsProcessing APIs. Some hardware codecs or direct-offload streams may bypass global session effects depending on the device HAL.</string>
 </resources>

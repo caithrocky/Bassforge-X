@@ -21,7 +21,6 @@ import com.example.dsp.EqualizerProcessor
 import com.example.dsp.SpeakerProtectionEngine
 import com.example.dsp.VolumeEnhancementEngine
 import com.example.media.BassMediaSessionManager
-import com.example.media.OfflineMusicPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Central Dependency Container coordinating all 12 independent BASSFORGE X modules.
+ * Central Dependency Container coordinating BASSFORGE X audio modules.
  */
 class BassForgeContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -55,17 +54,8 @@ class BassForgeContainer(context: Context) {
     val audioCompatibilityManager = AudioCompatibilityManager()
     val audioVisualizer = AudioVisualizer(appContext)
 
-    // 4. Media & Offline Player
+    // 4. External Media Session Monitoring
     val mediaSessionManager = BassMediaSessionManager(appContext)
-    val offlineMusicPlayer = OfflineMusicPlayer(
-        context = appContext,
-        bassDspProcessor = bassDspProcessor,
-        equalizerProcessor = equalizerProcessor,
-        volumeEngine = volumeEnhancementEngine,
-        protectionEngine = speakerProtectionEngine,
-        visualizer = audioVisualizer,
-        scope = appScope
-    )
 
     private var initialized = false
     private var profileSaveJob: Job? = null
@@ -76,7 +66,7 @@ class BassForgeContainer(context: Context) {
         if (initialized) return
         initialized = true
 
-        audioCompatibilityManager.refreshCapabilities(internalPlayerActive = false)
+        audioCompatibilityManager.refreshCapabilities()
         equalizerProcessor.setHardwareBandCount(audioCompatibilityManager.report.value.equalizerBandCount)
         equalizerProcessor.notifyBassEngineActive(bassDspProcessor.state.value.isEnabled)
 
@@ -87,16 +77,12 @@ class BassForgeContainer(context: Context) {
         }
 
         bluetoothManager.start(
-            onNoisyDisconnect = {
-                offlineMusicPlayer.pause()
-            },
+            onNoisyDisconnect = { },
             onConnected = { _, _ ->
                 appScope.launch {
                     val settings = settingsRepository.settingsFlow.first()
                     if (settings.autoActivateOnBluetooth && !settings.manualOverrideActive) {
-                        val hasPlayback = offlineMusicPlayer.state.value.isPlaying ||
-                            mediaSessionManager.state.value.isPlaying
-                        if (hasPlayback) {
+                        if (mediaSessionManager.state.value.isPlaying) {
                             toggleBassEnabled(true)
                         }
                     }
@@ -118,37 +104,17 @@ class BassForgeContainer(context: Context) {
             }
         }
 
-        offlineMusicPlayer.setOnPlaybackStateChangedListener { isPlaying ->
-            appScope.launch {
-                audioCompatibilityManager.refreshCapabilities(internalPlayerActive = isPlaying)
-                if (isPlaying) {
-                    val settings = settingsRepository.settingsFlow.first()
-                    val route = audioRoutingManager.activeDevice.value
-                    if (route.isBluetooth && settings.autoActivateOnBluetooth && !settings.manualOverrideActive) {
-                        toggleBassEnabled(true)
-                    }
-                    if (settings.foregroundServiceEnabled) {
-                        com.example.service.BassForgeAudioService.startOrUpdate(appContext)
-                    }
-                }
-                syncExternalEffectsIfNeeded()
-            }
-        }
-
-        // Load initial profile for current active route
+        // Load initial profile for current active route and ensure persistent notification service
         appScope.launch {
             onOutputRouteChanged(audioRoutingManager.activeDevice.value)
+            ensureForegroundServiceIfEnabled()
         }
     }
 
     fun ensureForegroundServiceIfEnabled() {
         appScope.launch {
             val settings = settingsRepository.settingsFlow.first()
-            if (settings.foregroundServiceEnabled &&
-                (bassDspProcessor.state.value.isEnabled ||
-                    offlineMusicPlayer.state.value.isPlaying ||
-                    mediaSessionManager.state.value.isPlaying)
-            ) {
+            if (settings.foregroundServiceEnabled) {
                 com.example.service.BassForgeAudioService.startOrUpdate(appContext)
             }
         }
@@ -161,9 +127,7 @@ class BassForgeContainer(context: Context) {
             applyProfileToEngines(profile)
         }
         if (snapshot.isBluetooth && settings.autoActivateOnBluetooth && !settings.manualOverrideActive) {
-            val hasPlayback = offlineMusicPlayer.state.value.isPlaying ||
-                mediaSessionManager.state.value.isPlaying
-            if (hasPlayback) {
+            if (mediaSessionManager.state.value.isPlaying) {
                 toggleBassEnabled(true)
             }
         }
@@ -198,9 +162,7 @@ class BassForgeContainer(context: Context) {
     }
 
     fun syncExternalEffectsIfNeeded() {
-        val internalPlaying = offlineMusicPlayer.state.value.isPlaying
         audioCompatibilityManager.syncExternalEffects(
-            internalPlayerActive = internalPlaying,
             bassState = bassDspProcessor.state.value,
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value,

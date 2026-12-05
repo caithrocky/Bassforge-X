@@ -190,18 +190,18 @@ class BassDSPProcessor(
         val subWeightGain = (cappedShelfGain * 0.27).coerceIn(0.0, 4.6)
         val cappedPunchGain = (rawPunchGain * combinedScale).coerceIn(-3.0, 7.6)
 
-        // Anchor vocal clarity to actual bass presence: when the bass section drops down,
-        // settle vocal presence gently backward (-0.8..0 dB) so vocals never surpass the bass!
-        val bassRichness = ((trackedBassLoad - 0.38) / 0.42).coerceIn(0.0, 1.0)
+        // Anchor vocal presence to live low-frequency presence: when the bass section drops down,
+        // tuck vocal midrange smoothly backward (-1.6..-0.6 dB) so vocals never jump ahead irritably.
+        val bassRichness = ((trackedBassLoad - 0.35) / 0.45).coerceIn(0.0, 1.0)
         val vocalBoost = if (state.smartVocalClarity) {
-            if (bassRichness > 0.25) {
-                profile.vocalClarityBoostDb * (0.45 + 0.55 * bassRichness) * (0.6 + 0.4 * intensity) +
-                    if (state.nightMode) 0.8 else 0.0
+            if (bassRichness > 0.35) {
+                (profile.vocalClarityBoostDb * 0.45 * bassRichness * (0.6 + 0.4 * intensity)).coerceIn(0.0, 0.5) +
+                    if (state.nightMode) 0.5 else 0.0
             } else {
-                -0.8 * (1.0 - bassRichness * 3.0).coerceIn(0.0, 1.0) + if (state.nightMode) 0.6 else 0.0
+                -1.3 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0) + if (state.nightMode) 0.4 else 0.0
             }
         } else {
-            -0.6 * (1.0 - bassRichness).coerceIn(0.0, 1.0)
+            -1.6 * (1.0 - bassRichness * 0.7).coerceIn(0.2, 1.0)
         }
         val effectiveMudCut = baseMudCut * intensity * (0.45 + 0.55 * bassRichness)
 
@@ -242,22 +242,28 @@ class BassDSPProcessor(
             return
         }
 
-        // Track incoming overall RMS and active low-frequency proportion so sparse/vocal-only
-        // passages automatically lift bass presence and prevent vocals from jumping ahead.
-        val currentBassLoad = protectionEngine.telemetry.value.bassEnergyLoad.toDouble().coerceIn(0.0, 1.0)
+        // Measure current buffer total vs sub-140Hz energy immediately so sparse/vocal-only
+        // sections never wait a buffer before taming vocals and lifting deep bass weight.
+        var sumSq = 0.0
+        var subSumSq = 0.0
+        var lpSub = 0.0
+        val alphaSub = 1.0 - exp(-2.0 * Math.PI * 140.0 / sampleRateHz)
+        for (i in 0 until frameCount) {
+            val m = 0.5 * (left[i] + right[i])
+            lpSub += alphaSub * (m - lpSub)
+            sumSq += m * m
+            subSumSq += lpSub * lpSub
+        }
+        val rms = sqrt(sumSq / frameCount)
+        val liveSubRatio = if (sumSq > 1e-8) sqrt(subSumSq / sumSq).coerceIn(0.0, 1.0) else 0.0
+        val currentBassLoad = max(liveSubRatio, protectionEngine.telemetry.value.bassEnergyLoad.toDouble() * 0.65)
         val prevLoad = trackedBassLoad
-        trackedBassLoad = 0.78 * trackedBassLoad + 0.22 * currentBassLoad
-        if (abs(trackedBassLoad - prevLoad) > 0.03) {
+        trackedBassLoad = 0.72 * trackedBassLoad + 0.28 * currentBassLoad
+        if (abs(trackedBassLoad - prevLoad) > 0.025) {
             dirtyCoefficients = true
         }
 
         if (st.smartBassAdaptation) {
-            var sumSq = 0.0
-            for (i in 0 until frameCount) {
-                val m = 0.5 * (left[i] + right[i])
-                sumSq += m * m
-            }
-            val rms = sqrt(sumSq / frameCount)
             val targetAdapt = when {
                 rms < 0.14 || trackedBassLoad < 0.42 -> 1.22 // Sparse/low-bass sections get deeper adaptive weight
                 rms > 0.50 && trackedBassLoad > 0.78 -> 0.96 // Ultra-heavy bass drops stay round and controlled

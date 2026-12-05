@@ -14,7 +14,7 @@ data class AudioCompatibilityReport(
     val deviceModel: String = "",
     val androidVersion: String = "",
     val apiLevel: Int = 0,
-    val processingMode: AudioProcessingMode = AudioProcessingMode.INTERNAL_CUSTOM_DSP,
+    val processingMode: AudioProcessingMode = AudioProcessingMode.GLOBAL_MIX_EFFECT,
     val bassBoostSupported: Boolean = false,
     val equalizerSupported: Boolean = false,
     val equalizerBandCount: Int = 0,

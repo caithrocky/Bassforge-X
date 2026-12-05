@@ -111,8 +111,38 @@ class BassDspPipelineTest {
         val bassRms = rms(left, frames)
 
         assertTrue("Ultra Deep at 100% ($bassRms) should boost 60Hz dramatically over dry ($dryRms)", bassRms > dryRms * 2.2)
+    }
 
+    @Test
+    fun `vocals do not rise above dry level when bass section drops down`() {
+        val protection = SpeakerProtectionEngine()
+        protection.configureSampleRate(48000)
+        val bass = BassDSPProcessor(protection)
+        bass.configureSampleRate(48000)
+        bass.setProfile(BassProfile.DEEP_BASS)
+        bass.setIntensityPercent(90)
+        bass.setSmartVocalClarity(true)
 
+        val frames = 4096
+        val drySample = DoubleArray(frames) { i -> 0.25 * sin(2.0 * PI * 3050.0 * i / 48000.0) }
+        val dryRms = rms(drySample, frames)
+
+        var sampleIndex = 0L
+        var lastLeft = DoubleArray(frames)
+        repeat(4) {
+            lastLeft = DoubleArray(frames) { i ->
+                0.25 * sin(2.0 * PI * 3050.0 * (sampleIndex + i) / 48000.0)
+            }
+            val right = lastLeft.copyOf()
+            bass.processStereoBuffer(lastLeft, right, frames)
+            sampleIndex += frames
+        }
+        val outRms = rms(lastLeft, frames)
+
+        assertTrue(
+            "Vocal presence ($outRms) should stay tucked at or below dry ($dryRms) when bass is down",
+            outRms <= dryRms * 0.95
+        )
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {

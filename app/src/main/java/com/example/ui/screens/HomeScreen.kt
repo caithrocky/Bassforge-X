@@ -63,7 +63,6 @@ import com.example.domain.model.AudioProcessingMode
 import com.example.domain.model.BassEngineState
 import com.example.domain.model.EqualizerState
 import com.example.domain.model.ExternalMediaSessionState
-import com.example.domain.model.InternalPlayerState
 import com.example.domain.model.OutputDeviceType
 import com.example.domain.model.ProtectionTelemetry
 import com.example.domain.model.VisualizerFrame
@@ -95,8 +94,6 @@ fun HomeScreen(
     compatibilityReport: AudioCompatibilityReport,
     visualizerFrame: VisualizerFrame,
     externalMediaState: ExternalMediaSessionState,
-    internalPlayerState: InternalPlayerState,
-    localTrackCount: Int,
     onToggleBass: (Boolean) -> Unit,
     onBassIntensityChange: (Int) -> Unit,
     onEnhancedGainChange: (Float) -> Unit,
@@ -108,7 +105,6 @@ fun HomeScreen(
     onMediaNext: () -> Unit,
     onMediaPrev: () -> Unit,
     onNavigateToBassEngine: () -> Unit,
-    onNavigateToPlayer: () -> Unit,
     onNavigateToDevices: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
@@ -353,33 +349,24 @@ fun HomeScreen(
             }
         }
 
-        // Now Playing / Universal Music Detection Card
+        // External Music Session Detection Card
         item {
-            val useInternal = internalPlayerState.currentTrack != null
-            BassForgePanel(highlighted = internalPlayerState.isPlaying || externalMediaState.isPlaying) {
+            BassForgePanel(highlighted = externalMediaState.isPlaying) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (useInternal) "INTERNAL OFFLINE PLAYER" else "DETECTED MEDIA SESSION",
+                        text = "DETECTED MEDIA SESSION",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary
                     )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ObsidianBlack,
-                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.55f)),
-                        modifier = Modifier.clickable { onNavigateToPlayer() }
-                    ) {
-                        Text(
-                            text = if (localTrackCount > 0) "LOCAL SONGS ($localTrackCount)" else "PICK LOCAL SONG",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    Text(
+                        text = if (externalMediaState.hasActiveSession) externalMediaState.appName else "EXTERNAL DSP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanAccent
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -388,7 +375,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val artBitmap = if (useInternal) internalPlayerState.albumArt else externalMediaState.albumArt
+                    val artBitmap = externalMediaState.albumArt
                     if (artBitmap != null) {
                         Image(
                             bitmap = artBitmap.asImageBitmap(),
@@ -413,22 +400,14 @@ fun HomeScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (useInternal) {
-                                internalPlayerState.currentTrack?.title ?: "No Track"
-                            } else {
-                                externalMediaState.title
-                            },
+                            text = externalMediaState.title,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (useInternal) {
-                                internalPlayerState.currentTrack?.artist ?: ""
-                            } else {
-                                externalMediaState.artist
-                            },
+                            text = externalMediaState.artist,
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -450,7 +429,7 @@ fun HomeScreen(
                                 .clip(CircleShape)
                                 .background(ElectricBlue)
                         ) {
-                            val playing = if (useInternal) internalPlayerState.isPlaying else externalMediaState.isPlaying
+                            val playing = externalMediaState.isPlaying
                             Icon(
                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playing) "Pause" else "Play",
@@ -466,7 +445,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (!useInternal && compatibilityReport.processingMode == AudioProcessingMode.SESSION_EFFECT_ONLY) {
+                if (compatibilityReport.processingMode == AudioProcessingMode.SESSION_EFFECT_ONLY) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -474,16 +453,16 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onNavigateToPlayer() }
+                            .clickable { onNavigateToSettings() }
                     ) {
                         Text(
-                            text = "Note: Global AudioEffect on external apps is restricted by this device HAL. Tap to open Internal Offline Player for guaranteed 64-bit DSP.",
+                            text = "Note: Global AudioEffect on external apps is restricted by this device HAL. Tap to inspect compatibility details.",
                             style = MaterialTheme.typography.bodySmall,
                             color = SignalAmber,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
-                } else if (!useInternal && !externalMediaState.notificationAccessGranted) {
+                } else if (!externalMediaState.notificationAccessGranted) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),

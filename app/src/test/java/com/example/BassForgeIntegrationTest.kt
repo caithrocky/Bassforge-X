@@ -43,11 +43,6 @@ class BassForgeIntegrationTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("DEEP BASS ENGINE").assertIsDisplayed()
 
-        // Navigate to Player
-        composeTestRule.onNodeWithTag("nav_player").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("OFFLINE DSP PLAYER").assertIsDisplayed()
-
         // Navigate to Devices (regression check for unique LazyColumn keys)
         composeTestRule.onNodeWithTag("nav_devices").performClick()
         composeTestRule.waitForIdle()
@@ -57,6 +52,33 @@ class BassForgeIntegrationTest {
         composeTestRule.onNodeWithTag("nav_settings").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("PERMISSIONS & ANDROID ACCESS").assertIsDisplayed()
+    }
+
+    @Test
+    fun `persistent notification stays ongoing with single on-off action button`() {
+        val service = org.robolectric.Robolectric.buildService(com.example.service.BassForgeAudioService::class.java)
+            .create()
+            .get()
+
+        val activeNotification = service.buildNotification(
+            title = "BASSFORGE X • ON",
+            subtitle = "Deep Bass • Phone Speaker",
+            bassEnabled = true
+        )
+        assertEquals(1, activeNotification.actions.size)
+        assertEquals("OFF", activeNotification.actions[0].title.toString())
+        assertEquals(
+            android.app.Notification.FLAG_ONGOING_EVENT,
+            activeNotification.flags and android.app.Notification.FLAG_ONGOING_EVENT
+        )
+
+        val inactiveNotification = service.buildNotification(
+            title = "BASSFORGE X • OFF",
+            subtitle = "Enhancement deactivated",
+            bassEnabled = false
+        )
+        assertEquals(1, inactiveNotification.actions.size)
+        assertEquals("ON", inactiveNotification.actions[0].title.toString())
     }
 
     @Test

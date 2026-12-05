@@ -43,25 +43,6 @@ data class SpeakerProfileEntity(
     val lastUsedTimestamp: Long
 )
 
-@Entity(tableName = "local_tracks")
-data class LocalTrackEntity(
-    @PrimaryKey val uriString: String,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val durationMs: Long,
-    val mimeType: String,
-    val dateAdded: Long
-)
-
-@Entity(tableName = "playlists")
-data class PlaylistEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val name: String,
-    val trackUrisJoined: String,
-    val createdAt: Long
-)
-
 @Dao
 interface SpeakerProfileDao {
     @Query("SELECT * FROM speaker_profiles ORDER BY lastUsedTimestamp DESC")
@@ -80,35 +61,13 @@ interface SpeakerProfileDao {
     suspend fun clearAll()
 }
 
-@Dao
-interface MusicLibraryDao {
-    @Query("SELECT * FROM local_tracks ORDER BY dateAdded DESC")
-    fun observeAllTracks(): Flow<List<LocalTrackEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTracks(tracks: List<LocalTrackEntity>)
-
-    @Query("DELETE FROM local_tracks WHERE uriString = :uriString")
-    suspend fun deleteTrack(uriString: String)
-
-    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
-    fun observeAllPlaylists(): Flow<List<PlaylistEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertPlaylist(playlist: PlaylistEntity): Long
-
-    @Query("DELETE FROM playlists WHERE id = :id")
-    suspend fun deletePlaylist(id: Long)
-}
-
 @Database(
-    entities = [SpeakerProfileEntity::class, LocalTrackEntity::class, PlaylistEntity::class],
-    version = 2,
+    entities = [SpeakerProfileEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class BassForgeDatabase : RoomDatabase() {
     abstract fun speakerProfileDao(): SpeakerProfileDao
-    abstract fun musicLibraryDao(): MusicLibraryDao
 
     companion object {
         @Volatile
@@ -134,6 +93,13 @@ abstract class BassForgeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS local_tracks")
+                db.execSQL("DROP TABLE IF EXISTS playlists")
+            }
+        }
+
         fun getInstance(context: Context): BassForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -141,7 +107,7 @@ abstract class BassForgeDatabase : RoomDatabase() {
                     BassForgeDatabase::class.java,
                     "bassforge_x.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

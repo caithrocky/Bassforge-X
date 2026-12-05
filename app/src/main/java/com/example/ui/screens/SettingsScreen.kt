@@ -141,8 +141,8 @@ fun SettingsScreen(
                         Manifest.permission.POST_NOTIFICATIONS
                     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     PermissionRow(
-                        title = "Playback & Quick Control Notifications",
-                        description = "Displays persistent play/pause and Bass ON/OFF quick control in the notification shade.",
+                        title = "Quick ON/OFF Control Notification",
+                        description = "Displays a persistent BASSFORGE X ON/OFF toggle in the notification shade whenever active.",
                         granted = notifGranted,
                         actionLabel = "Grant Notifications"
                     ) {
@@ -152,7 +152,7 @@ fun SettingsScreen(
 
                 PermissionRow(
                     title = "External Audio Visualizer (Optional)",
-                    description = "Only required if visualizing external apps via Android Visualizer API. Internal Player needs zero mic permissions.",
+                    description = "Required if visualizing system audio via the Android Visualizer API.",
                     granted = hasRecordAudioPermission,
                     actionLabel = "Grant Mic Capture"
                 ) {
@@ -215,8 +215,8 @@ fun SettingsScreen(
                     onCheckedChange = onAutoRestoreProfileChange
                 )
                 SettingToggleRow(
-                    title = "Foreground Quick Control Service",
-                    subtitle = "Keeps offline audio engine & Quick Bass toggle active with screen off",
+                    title = "Always-On Quick Control Notification",
+                    subtitle = "Keeps BASSFORGE X audio processing & persistent ON/OFF notification active",
                     checked = settings.foregroundServiceEnabled,
                     onCheckedChange = onForegroundServiceChange
                 )
