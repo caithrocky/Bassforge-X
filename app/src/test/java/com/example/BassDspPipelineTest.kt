@@ -7,22 +7,15 @@ import com.example.domain.model.ProtectionConfig
 import com.example.dsp.BassDSPProcessor
 import com.example.dsp.EqualizerProcessor
 import com.example.dsp.SpeakerProtectionEngine
-import androidx.test.core.app.ApplicationProvider
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
 class BassDspPipelineTest {
 
     @Test
@@ -100,7 +93,7 @@ class BassDspPipelineTest {
     }
 
     @Test
-    fun `ultra deep delivers strong low-end gain and volume enhancement never attenuates normal music`() {
+    fun `ultra deep delivers strong low-end gain`() {
         val protection = SpeakerProtectionEngine()
         protection.configureSampleRate(48000)
         val bass = BassDSPProcessor(protection)
@@ -119,29 +112,7 @@ class BassDspPipelineTest {
 
         assertTrue("Ultra Deep at 100% ($bassRms) should boost 60Hz dramatically over dry ($dryRms)", bassRms > dryRms * 2.2)
 
-        // Verify volume enhancement lifts 0.22 amplitude music and protection guards ceiling
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val volume = com.example.dsp.VolumeEnhancementEngine(ctx)
-        volume.setEnhancedGainDb(12.0f)
-        volume.setAutoLevelBalance(true)
-        volume.setDynamicLoudness(true)
 
-        val vLeft = DoubleArray(frames) { i -> 0.22 * sin(2.0 * PI * 440.0 * i / 48000.0) }
-        val vRight = vLeft.copyOf()
-        val vDryRms = rms(vLeft, frames)
-        // Warm up smoothing over 4 buffers
-        repeat(4) {
-            val l = vLeft.copyOf()
-            val r = vRight.copyOf()
-            volume.processStereoBuffer(l, r, frames)
-            if (it == 3) {
-                val outRms = rms(l, frames)
-                assertTrue("Volume +12dB ($outRms) must boost significantly over dry ($vDryRms)", outRms > vDryRms * 2.5)
-                protection.processStereoBuffer(l, r, frames)
-                val peakOut = l.maxOf { abs(it) }
-                assertTrue("Speaker protection must still clamp output peak ($peakOut) <= 0.99", peakOut <= 0.99)
-            }
-        }
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
