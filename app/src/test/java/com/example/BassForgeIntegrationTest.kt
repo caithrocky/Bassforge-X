@@ -132,4 +132,22 @@ class BassForgeIntegrationTest {
         assertEquals(0f, syncOff.configuredBassLoad, 0.001f)
         org.junit.Assert.assertFalse(syncOff.isLimitingActive)
     }
+
+    @Test
+    fun `app starts off and closing app stops engine and effects until reopened`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = (context as BassForgeApplication).container
+
+        // Opening app initializes engines in OFF state (never auto-activates)
+        container.onAppOpened()
+        org.junit.Assert.assertFalse(container.bassDspProcessor.state.value.isEnabled)
+
+        // User turns ON, then closes app
+        container.toggleBassEnabled(true)
+        org.junit.Assert.assertTrue(container.bassDspProcessor.state.value.isEnabled)
+
+        container.onAppClosed()
+        org.junit.Assert.assertFalse(container.isAppOpened)
+        org.junit.Assert.assertFalse(container.bassDspProcessor.state.value.isEnabled)
+    }
 }

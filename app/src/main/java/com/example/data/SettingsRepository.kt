@@ -14,7 +14,7 @@ private val Context.bassForgeDataStore: DataStore<Preferences> by preferencesDat
 )
 
 data class AppSettings(
-    val autoActivateOnBluetooth: Boolean = true,
+    val autoActivateOnBluetooth: Boolean = false,
     val autoRestoreSpeakerProfile: Boolean = true,
     val foregroundServiceEnabled: Boolean = true,
     val externalVisualizerEnabled: Boolean = true,
@@ -36,7 +36,7 @@ class SettingsRepository(context: Context) {
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         AppSettings(
-            autoActivateOnBluetooth = prefs[Keys.AUTO_ACTIVATE_BT] ?: true,
+            autoActivateOnBluetooth = prefs[Keys.AUTO_ACTIVATE_BT] ?: false,
             autoRestoreSpeakerProfile = prefs[Keys.AUTO_RESTORE_PROFILE] ?: true,
             foregroundServiceEnabled = prefs[Keys.FOREGROUND_SERVICE] ?: true,
             externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: true,

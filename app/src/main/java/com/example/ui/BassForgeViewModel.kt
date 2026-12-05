@@ -57,9 +57,6 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Bass Engine ---
     fun toggleBass(enabled: Boolean) {
         container.toggleBassEnabled(enabled)
-        if (appSettings.value.foregroundServiceEnabled) {
-            BassForgeAudioService.startOrUpdate(getApplication())
-        }
     }
 
     fun selectBassProfile(profile: BassProfile) = container.selectBassProfile(profile)
@@ -152,11 +149,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setForegroundServiceEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.settingsRepository.setForegroundServiceEnabled(enabled)
-            if (enabled) {
-                BassForgeAudioService.startOrUpdate(getApplication())
-            } else {
-                BassForgeAudioService.stopForegroundService(getApplication())
-            }
+            container.ensureForegroundServiceIfEnabled()
         }
     }
 

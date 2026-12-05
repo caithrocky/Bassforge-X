@@ -16,15 +16,24 @@ class BassForgeNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        (applicationContext as? BassForgeApplication)?.container?.mediaSessionManager?.refreshSessions()
+        val container = (applicationContext as? BassForgeApplication)?.container ?: return
+        if (container.isAppOpened) {
+            container.mediaSessionManager.refreshSessions()
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        (applicationContext as? BassForgeApplication)?.container?.mediaSessionManager?.refreshSessions()
+        val container = (applicationContext as? BassForgeApplication)?.container ?: return
+        if (container.isAppOpened) {
+            container.mediaSessionManager.refreshSessions()
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        (applicationContext as? BassForgeApplication)?.container?.mediaSessionManager?.refreshSessions()
+        val container = (applicationContext as? BassForgeApplication)?.container ?: return
+        if (container.isAppOpened) {
+            container.mediaSessionManager.refreshSessions()
+        }
     }
 
     companion object {

@@ -9,6 +9,5 @@ class BassForgeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = BassForgeContainer(this)
-        container.initializeEngines()
     }
 }

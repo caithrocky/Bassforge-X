@@ -73,6 +73,7 @@ enum class BassForgeRoute(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        (applicationContext as? BassForgeApplication)?.container?.onAppOpened()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val container = (applicationContext as? BassForgeApplication)?.container ?: return
+        container.onAppOpened()
         container.audioVisualizer.isUiForeground = true
         container.volumeEnhancementEngine.refreshSystemVolume()
         container.refreshExternalVisualizer()
@@ -97,6 +99,14 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         val container = (applicationContext as? BassForgeApplication)?.container ?: return
         container.audioVisualizer.isUiForeground = false
+    }
+
+    override fun onDestroy() {
+        val container = (applicationContext as? BassForgeApplication)?.container
+        if (isFinishing && container != null && !container.bassDspProcessor.state.value.isEnabled) {
+            container.onAppClosed()
+        }
+        super.onDestroy()
     }
 }
 

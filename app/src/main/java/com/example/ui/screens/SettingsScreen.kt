@@ -215,8 +215,8 @@ fun SettingsScreen(
                     onCheckedChange = onAutoRestoreProfileChange
                 )
                 SettingToggleRow(
-                    title = "Always-On Quick Control Notification",
-                    subtitle = "Keeps BASSFORGE X audio processing & persistent ON/OFF notification active",
+                    title = "Active Background Control Notification",
+                    subtitle = "Shows a persistent ON/OFF notification while BASSFORGE X is turned ON and active in the background",
                     checked = settings.foregroundServiceEnabled,
                     onCheckedChange = onForegroundServiceChange
                 )

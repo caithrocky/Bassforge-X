@@ -47,14 +47,12 @@ class BassForgeAudioService : Service() {
         }
 
         fun stopForegroundService(context: Context) {
-            val intent = Intent(context, BassForgeAudioService::class.java).apply {
-                action = ACTION_DISABLE_FOREGROUND
-            }
             runCatching {
                 context.stopService(Intent(context, BassForgeAudioService::class.java))
             }
             runCatching {
-                context.startService(intent)
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm.cancel(NOTIFICATION_ID)
             }
         }
     }
@@ -71,7 +69,7 @@ class BassForgeAudioService : Service() {
                 subtitle = if (initialEnabled) {
                     "${container.bassDspProcessor.state.value.activeProfile.displayName} • Active"
                 } else {
-                    "Enhancement deactivated • Tap ON to activate"
+                    "All bass & volume effects OFF"
                 },
                 bassEnabled = initialEnabled
             )
@@ -83,25 +81,28 @@ class BassForgeAudioService : Service() {
                 container.audioRoutingManager.activeDevice,
                 container.mediaSessionManager.state
             ) { bassState, device, extSession ->
-                val title = if (bassState.isEnabled) {
-                    "BASSFORGE X • ON"
+                if (!bassState.isEnabled) {
+                    null
                 } else {
-                    "BASSFORGE X • OFF"
-                }
-                val subtitle = if (bassState.isEnabled) {
                     val nowPlaying = if (extSession.hasActiveSession && extSession.isPlaying) {
                         "${extSession.appName} • "
                     } else {
                         ""
                     }
-                    "$nowPlaying${bassState.activeProfile.displayName} • ${device.deviceName}"
-                } else {
-                    "All bass & volume effects OFF (${device.deviceName})"
+                    buildNotification(
+                        title = "BASSFORGE X • ON",
+                        subtitle = "$nowPlaying${bassState.activeProfile.displayName} • ${device.deviceName}",
+                        bassEnabled = true
+                    )
                 }
-                buildNotification(title, subtitle, bassState.isEnabled)
             }.collect { notification ->
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIFICATION_ID, notification)
+                if (notification == null) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                } else {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm.notify(NOTIFICATION_ID, notification)
+                }
             }
         }
     }
@@ -110,14 +111,33 @@ class BassForgeAudioService : Service() {
         val container = (applicationContext as BassForgeApplication).container
         when (intent?.action) {
             ACTION_TOGGLE_BASS -> {
-                container.toggleBassEnabled(!container.bassDspProcessor.state.value.isEnabled)
+                val nextEnabled = !container.bassDspProcessor.state.value.isEnabled
+                container.toggleBassEnabled(nextEnabled)
+                if (!nextEnabled) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
             ACTION_DISABLE_FOREGROUND -> {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
+            else -> {
+                if (!container.isAppOpened || !container.bassDspProcessor.state.value.isEnabled) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val container = (applicationContext as? BassForgeApplication)?.container
+        container?.onAppClosed()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

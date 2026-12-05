@@ -121,7 +121,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             deviceKey = deviceKey,
             deviceName = deviceName,
             deviceType = deviceType,
-            bassEnabled = true, // Deep Bass default ON
+            bassEnabled = false, // Starts OFF until user activates
             bassProfile = BassProfile.DEEP_BASS,
             bassIntensityPercent = defaultIntensity,
             enhancedGainDb = defaultGainDb,
