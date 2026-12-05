@@ -1,0 +1,136 @@
+package com.example.dsp
+
+import android.content.Context
+import android.media.AudioManager
+import com.example.domain.model.VolumeEngineState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * Dedicated Volume Enhancement Engine.
+ * Clearly separates Android system volume (STREAM_MUSIC) from internal digital gain,
+ * enhanced loudness contour, auto-level balancing, and adjustable compression.
+ * Never bypasses Android system volume limits.
+ */
+class VolumeEnhancementEngine(context: Context) {
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private val _state = MutableStateFlow(VolumeEngineState())
+    val state: StateFlow<VolumeEngineState> = _state.asStateFlow()
+
+    private var smoothedGainLinear = 1.0
+    private var agcGain = 1.0
+    private var rmsEnvelope = 0.1
+
+    init {
+        refreshSystemVolume()
+    }
+
+    fun refreshSystemVolume() {
+        val current = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        val maxVol = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
+        _state.value = _state.value.copy(
+            systemVolumeCurrent = current,
+            systemVolumeMax = max(1, maxVol)
+        )
+    }
+
+    fun setNormalGainPercent(percent: Int) {
+        _state.value = _state.value.copy(normalGainPercent = percent.coerceIn(0, 100))
+    }
+
+    fun setEnhancedGainDb(gainDb: Float) {
+        _state.value = _state.value.copy(enhancedGainDb = gainDb.coerceIn(0f, 10f))
+    }
+
+    fun setDynamicLoudness(enabled: Boolean) {
+        _state.value = _state.value.copy(dynamicLoudnessEnabled = enabled)
+    }
+
+    fun setAutoLevelBalance(enabled: Boolean) {
+        _state.value = _state.value.copy(autoLevelBalanceEnabled = enabled)
+    }
+
+    fun setCompressionAmount(amount: Float) {
+        _state.value = _state.value.copy(compressionAmount = amount.coerceIn(0f, 1f))
+    }
+
+    fun applyProfileSettings(normalGainPercent: Int, enhancedGainDb: Float) {
+        _state.value = _state.value.copy(
+            normalGainPercent = normalGainPercent.coerceIn(0, 100),
+            enhancedGainDb = enhancedGainDb.coerceIn(0f, 10f)
+        )
+    }
+
+    fun resetState() {
+        smoothedGainLinear = 1.0
+        agcGain = 1.0
+        rmsEnvelope = 0.1
+    }
+
+    /**
+     * Applies normal trim, enhanced gain, dynamic loudness, and auto-level balancing
+     * smoothly before the SpeakerProtectionEngine limiter.
+     */
+    fun processStereoBuffer(left: DoubleArray, right: DoubleArray, frameCount: Int) {
+        if (frameCount <= 0) return
+        val st = _state.value
+
+        val normalLinear = (st.normalGainPercent / 100.0).coerceIn(0.0, 1.0)
+        val enhancedLinear = 10.0.pow(st.enhancedGainDb / 20.0)
+
+        var sumSq = 0.0
+        for (i in 0 until frameCount) {
+            sumSq += 0.5 * (left[i] * left[i] + right[i] * right[i])
+        }
+        val bufferRms = sqrt(sumSq / frameCount)
+        rmsEnvelope = 0.92 * rmsEnvelope + 0.08 * bufferRms
+
+        // Auto Level Balancing (gentle upward/downward leveling toward target RMS 0.18)
+        val targetAgc = if (st.autoLevelBalanceEnabled && rmsEnvelope > 0.004) {
+            (0.18 / rmsEnvelope).coerceIn(0.75, 1.45)
+        } else {
+            1.0
+        }
+        agcGain = 0.94 * agcGain + 0.06 * targetAgc
+
+        // Dynamic Loudness boost: lifts perceived fullness more at lower signal levels / lower system volume
+        val systemRatio = st.systemVolumeCurrent.toDouble() / max(1, st.systemVolumeMax).toDouble()
+        val loudnessFactor = if (st.dynamicLoudnessEnabled) {
+            val lowVolExtraDb = (1.0 - systemRatio) * 2.5
+            val quietPassageExtraDb = if (rmsEnvelope < 0.12) (0.12 - rmsEnvelope) * 12.0 else 0.0
+            10.0.pow(((lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 3.5)) / 20.0)
+        } else {
+            1.0
+        }
+
+        // Adjustable upward/soft compression
+        val compAmount = st.compressionAmount.toDouble()
+
+        val targetTotalGain = normalLinear * enhancedLinear * agcGain * loudnessFactor
+        for (i in 0 until frameCount) {
+            smoothedGainLinear = 0.996 * smoothedGainLinear + 0.004 * targetTotalGain
+            var l = left[i] * smoothedGainLinear
+            var r = right[i] * smoothedGainLinear
+
+            if (compAmount > 0.02) {
+                val boost = 1.0 + compAmount * 0.45
+                l = (l * boost) / (1.0 + compAmount * 0.45 * kotlin.math.abs(l))
+                r = (r * boost) / (1.0 + compAmount * 0.45 * kotlin.math.abs(r))
+            }
+
+            left[i] = l
+            right[i] = r
+        }
+
+        val gainDb = (20.0 * log10(max(1e-4, smoothedGainLinear))).toFloat()
+        if (kotlin.math.abs(gainDb - st.effectiveOutputHeadroomDb) > 0.25f) {
+            _state.value = st.copy(effectiveOutputHeadroomDb = gainDb)
+        }
+    }
+}

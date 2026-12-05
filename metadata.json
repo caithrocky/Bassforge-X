@@ -1,0 +1,6 @@
+{
+  "name": "BASSFORGE X",
+  "description": "Professional offline Android bass enhancement, speaker protection, and Bluetooth audio processing system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,75 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.bassForgeDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "bassforge_settings"
+)
+
+data class AppSettings(
+    val autoActivateOnBluetooth: Boolean = true,
+    val autoRestoreSpeakerProfile: Boolean = true,
+    val foregroundServiceEnabled: Boolean = true,
+    val externalVisualizerEnabled: Boolean = false,
+    val manualOverrideActive: Boolean = false,
+    val onboardingCompleted: Boolean = false
+)
+
+class SettingsRepository(context: Context) {
+    private val dataStore = context.applicationContext.bassForgeDataStore
+
+    private object Keys {
+        val AUTO_ACTIVATE_BT = booleanPreferencesKey("auto_activate_bt")
+        val AUTO_RESTORE_PROFILE = booleanPreferencesKey("auto_restore_profile")
+        val FOREGROUND_SERVICE = booleanPreferencesKey("foreground_service")
+        val EXTERNAL_VISUALIZER = booleanPreferencesKey("external_visualizer")
+        val MANUAL_OVERRIDE = booleanPreferencesKey("manual_override")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+    }
+
+    val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
+        AppSettings(
+            autoActivateOnBluetooth = prefs[Keys.AUTO_ACTIVATE_BT] ?: true,
+            autoRestoreSpeakerProfile = prefs[Keys.AUTO_RESTORE_PROFILE] ?: true,
+            foregroundServiceEnabled = prefs[Keys.FOREGROUND_SERVICE] ?: true,
+            externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: false,
+            manualOverrideActive = prefs[Keys.MANUAL_OVERRIDE] ?: false,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+        )
+    }
+
+    suspend fun setAutoActivateOnBluetooth(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_ACTIVATE_BT] = enabled }
+    }
+
+    suspend fun setAutoRestoreSpeakerProfile(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_RESTORE_PROFILE] = enabled }
+    }
+
+    suspend fun setForegroundServiceEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.FOREGROUND_SERVICE] = enabled }
+    }
+
+    suspend fun setExternalVisualizerEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.EXTERNAL_VISUALIZER] = enabled }
+    }
+
+    suspend fun setManualOverrideActive(enabled: Boolean) {
+        dataStore.edit { it[Keys.MANUAL_OVERRIDE] = enabled }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun resetDefaults() {
+        dataStore.edit { it.clear() }
+    }
+}

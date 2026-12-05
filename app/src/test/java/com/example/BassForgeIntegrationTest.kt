@@ -1,0 +1,93 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.db.BassForgeDatabase
+import com.example.domain.model.AudioDeviceSnapshot
+import com.example.domain.model.BassProfile
+import com.example.domain.model.OutputDeviceType
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class BassForgeIntegrationTest {
+
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `home screen renders BASSFORGE X and navigates tabs cleanly`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("BASSFORGE X").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("main_bass_power_button").assertIsDisplayed()
+
+        // Navigate to Equalizer and verify OFF default
+        composeTestRule.onNodeWithTag("nav_equalizer").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("GRAPHIC EQUALIZER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("equalizer_master_switch").assertIsDisplayed()
+
+        // Navigate to Bass Engine
+        composeTestRule.onNodeWithTag("nav_bass_engine").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("DEEP BASS ENGINE").assertIsDisplayed()
+
+        // Navigate to Player
+        composeTestRule.onNodeWithTag("nav_player").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("OFFLINE DSP PLAYER").assertIsDisplayed()
+
+        // Navigate to Devices (regression check for unique LazyColumn keys)
+        composeTestRule.onNodeWithTag("nav_devices").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("BLUETOOTH & AUDIO ROUTING").assertIsDisplayed()
+
+        // Navigate to Settings
+        composeTestRule.onNodeWithTag("nav_settings").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("PERMISSIONS & ANDROID ACCESS").assertIsDisplayed()
+    }
+
+    @Test
+    fun `speaker profile manager persists separate configs for C15 bluetooth speaker and phone speaker`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = BassForgeDatabase.getInstance(context)
+        val manager = com.example.data.SpeakerProfileManager(db.speakerProfileDao())
+
+        val c15 = AudioDeviceSnapshot(
+            deviceKey = "bt_c15",
+            deviceName = "C15",
+            deviceType = OutputDeviceType.BLUETOOTH_SPEAKER,
+            isBluetooth = true
+        )
+        val phone = AudioDeviceSnapshot(
+            deviceKey = "phone_speaker",
+            deviceName = "Phone Speaker (Tecno Pop 9)",
+            deviceType = OutputDeviceType.PHONE_SPEAKER,
+            isBluetooth = false
+        )
+
+        manager.loadOrCreateForDevice(c15)
+        manager.saveCurrentProfileUpdate {
+            it.copy(bassProfile = BassProfile.ULTRA_DEEP, bassIntensityPercent = 82)
+        }
+
+        val phoneLoaded = manager.loadOrCreateForDevice(phone)
+        assertEquals(BassProfile.DEEP_BASS, phoneLoaded.bassProfile)
+
+        val c15Restored = manager.loadOrCreateForDevice(c15)
+        assertEquals(BassProfile.ULTRA_DEEP, c15Restored.bassProfile)
+        assertEquals(82, c15Restored.bassIntensityPercent)
+    }
+}
