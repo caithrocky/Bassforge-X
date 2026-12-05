@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.bassforgex.vknzrm"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // CI supplies a monotonically increasing code for every published GitHub release.
+    // Local builds remain installable with the initial development version.
+    versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull() ?: 1
+    versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
