@@ -36,3 +36,32 @@ gradle :app:assembleDebug
 3. Grant **Bluetooth** permission in **Settings** and connect the **C15** speaker; verify **Devices** detects `C15` and loads/restores its profile.
 4. Import local `.mp3`/`.flac`/`.wav` tracks in **Player** and confirm live spectrum + waveform + bass profile switching measurably alter the audio and **Speaker Protection** guards extreme gain without clipping.
 5. Check **Settings -> Real-Time Compatibility Report** to inspect device HAL `AudioEffect` support and external session behavior.
+
+
+## Automated GitHub APK Releases
+
+Pushing to `main` runs `.github/workflows/android-release.yml`. The workflow runs unit/Robolectric tests, builds a signed release APK, assigns a monotonically increasing version code, creates a GitHub Release, and attaches:
+
+- `Bassforge-X-<version>.apk`
+- APK SHA-256 checksum
+- `latest.json` update manifest
+
+The separate `.github/workflows/android-apk.yml` workflow runs tests and produces a short-lived debug APK for pull requests or manual dispatch.
+
+### One-time signing setup
+
+A release signing key must remain identical for every version so Android can install updates over the existing app. In GitHub, open **Settings → Secrets and variables → Actions** and create these repository secrets:
+
+- `KEYSTORE_BASE64`: Base64-encoded contents of the existing upload keystore.
+- `STORE_PASSWORD`: Keystore password.
+- `KEY_PASSWORD`: Key password for alias `upload`.
+
+Do not commit the keystore or passwords to the repository. Do not generate a replacement key after publishing the first signed release. If no compatible upload key exists yet, create one and securely back it up before the first public release.
+
+### Versioning
+
+CI assigns `versionCode = 100000 + GitHub Actions run number` and `versionName = 1.0.<run number>`. Local builds keep the Gradle defaults. Every published APK therefore has a unique, increasing Android version code.
+
+### In-app update status
+
+The release workflow publishes a `latest.json` manifest and checksum for an app-side update checker to consume. The Android app still needs its update-check/download/installer UI wired to this manifest before installed devices can discover and install updates from inside the app. Android will always require the user to approve installation unless the app has privileged device-management privileges.
