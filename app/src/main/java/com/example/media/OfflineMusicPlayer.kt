@@ -361,7 +361,7 @@ class OfflineMusicPlayer(
 
             var leftBuf = DoubleArray(4096)
             var rightBuf = DoubleArray(4096)
-            var outShorts = ShortArray(8192)
+            var outFloats = FloatArray(8192)
             var lastUiPosUpdate = 0L
 
             while (scope.isActive && playbackJob?.isActive == true && !outputDone) {
@@ -380,6 +380,9 @@ class OfflineMusicPlayer(
                     pendingSeekMs = -1L
                     extractor.seekTo(seekTarget * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                     codec.flush()
+                    bassDspProcessor.resetFilterStates()
+                    equalizerProcessor.resetFilterStates()
+                    protectionEngine.resetState()
                     audioTrack?.pause()
                     audioTrack?.flush()
                     audioTrack?.play()
@@ -452,14 +455,14 @@ class OfflineMusicPlayer(
                                     if (leftBuf.size < needed) {
                                         leftBuf = DoubleArray(needed)
                                         rightBuf = DoubleArray(needed)
-                                        outShorts = ShortArray(needed * 2)
+                                        outFloats = FloatArray(needed * 2)
                                     }
                                     leftBuf to rightBuf
                                 }
                             )
 
                             if (frameCount > 0) {
-                                // REAL-TIME NATIVE DSP PIPELINE
+                                // REAL-TIME NATIVE 64-BIT DSP PIPELINE -> 32-BIT FLOAT AUDIOTRACK
                                 bassDspProcessor.processStereoBuffer(leftBuf, rightBuf, frameCount)
                                 equalizerProcessor.processStereoBuffer(leftBuf, rightBuf, frameCount)
                                 volumeEngine.processStereoBuffer(leftBuf, rightBuf, frameCount)
@@ -467,10 +470,10 @@ class OfflineMusicPlayer(
                                 visualizer.processInternalPcmFrame(leftBuf, rightBuf, frameCount, sampleRate)
 
                                 for (i in 0 until frameCount) {
-                                    outShorts[i * 2] = (leftBuf[i].coerceIn(-1.0, 1.0) * 32767.0).toInt().toShort()
-                                    outShorts[i * 2 + 1] = (rightBuf[i].coerceIn(-1.0, 1.0) * 32767.0).toInt().toShort()
+                                    outFloats[i * 2] = leftBuf[i].coerceIn(-1.0, 1.0).toFloat()
+                                    outFloats[i * 2 + 1] = rightBuf[i].coerceIn(-1.0, 1.0).toFloat()
                                 }
-                                audioTrack?.write(outShorts, 0, frameCount * 2)
+                                audioTrack?.write(outFloats, 0, frameCount * 2, AudioTrack.WRITE_BLOCKING)
                             }
 
                             val nowMs = bufferInfo.presentationTimeUs / 1000L
@@ -521,7 +524,7 @@ class OfflineMusicPlayer(
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
+            AudioFormat.ENCODING_PCM_FLOAT
         )
         return AudioTrack.Builder()
             .setAudioAttributes(
@@ -532,12 +535,12 @@ class OfflineMusicPlayer(
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .setSampleRate(sampleRate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(minBytes * 2, 16384))
+            .setBufferSizeInBytes(maxOf(minBytes * 4, 32768))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
     }

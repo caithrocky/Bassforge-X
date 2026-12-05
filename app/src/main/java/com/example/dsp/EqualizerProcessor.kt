@@ -154,7 +154,14 @@ class EqualizerProcessor {
         }
         for (i in freqs.indices) {
             val gain = effectiveBandGain(freqs[i], st.bandGainsDb.getOrElse(i) { 0f }, st)
-            filters[i].configure(BiquadType.PEAKING, freqs[i].toDouble(), sampleRateHz.toDouble(), q, gain)
+            filters[i].configure(
+                BiquadType.PEAKING,
+                freqs[i].toDouble(),
+                sampleRateHz.toDouble(),
+                q,
+                gain,
+                smoothTransition = true
+            )
         }
         dirtyFilters = false
     }
@@ -173,6 +180,7 @@ class EqualizerProcessor {
             var l = left[i]
             var r = right[i]
             for (band in 0 until activeBandCount) {
+                filters[band].stepCoefficientRamp()
                 l = filters[band].processLeft(l)
                 r = filters[band].processRight(r)
             }

@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -16,11 +15,18 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Dedicated Speaker Protection Engine.
- * Provides DC offset removal, low-frequency energy management, RMS dynamic compression,
- * soft-knee peak limiting, overload detection, and gradual gain recovery.
+ * Dedicated Mastering-Grade Speaker Protection Engine.
+ * Provides DC offset removal, low-frequency energy management, 55ms RMS dynamic compression,
+ * true 5ms lookahead peak limiting with 15ms bass-cycle peak hold and 220ms smooth recovery.
+ * Eliminates waveform flat-topping and transient scratch distortion.
  */
 class SpeakerProtectionEngine {
+    companion object {
+        private const val MAX_DELAY_FRAMES = 512
+        private const val DEQUE_CAPACITY = 2048
+        private const val DEQUE_MASK = DEQUE_CAPACITY - 1
+    }
+
     private val _config = MutableStateFlow(ProtectionConfig())
     val config: StateFlow<ProtectionConfig> = _config.asStateFlow()
 
@@ -37,6 +43,19 @@ class SpeakerProtectionEngine {
     private var lpEnergyL = 0.0
     private var lpEnergyR = 0.0
 
+    // 5ms Lookahead stereo delay line & O(1) monotonic minimum gain deque
+    private val delayBufL = DoubleArray(MAX_DELAY_FRAMES)
+    private val delayBufR = DoubleArray(MAX_DELAY_FRAMES)
+    private var delayWritePos = 0
+    private var delayFrames = 240
+    private var peakHoldFrames = 720
+    private var sampleCounter = 0L
+
+    private val dequeIdx = LongArray(DEQUE_CAPACITY)
+    private val dequeGain = DoubleArray(DEQUE_CAPACITY)
+    private var dequeHead = 0
+    private var dequeTail = 0
+
     // Envelope followers & gain smoothing
     private var compressorGain = 1.0
     private var limiterGain = 1.0
@@ -49,11 +68,11 @@ class SpeakerProtectionEngine {
     private var sampleRate = 48000
     private var dcCoeff = 0.995
     private var lpAlpha = 0.02
-    private var rmsAlpha = 0.0006
-    private var compAttackCoeff = 0.9
+    private var rmsAlpha = 0.0004
+    private var compAttackCoeff = 0.95
     private var compReleaseCoeff = 0.999
-    private var limAttackCoeff = 0.5
-    private var limReleaseCoeff = 0.998
+    private var limAttackCoeff = 0.97
+    private var limReleaseCoeff = 0.999
 
     init {
         configureSampleRate(48000)
@@ -62,13 +81,15 @@ class SpeakerProtectionEngine {
     fun configureSampleRate(rateHz: Int) {
         val sr = max(8000, rateHz)
         sampleRate = sr
-        dcCoeff = exp(-2.0 * Math.PI * 10.0 / sr) // 10Hz DC blocker
+        delayFrames = (sr * 0.005).toInt().coerceIn(40, MAX_DELAY_FRAMES - 1)   // 5 ms true lookahead
+        peakHoldFrames = (sr * 0.015).toInt().coerceIn(80, 1400)               // 15 ms sub-cycle hold
+        dcCoeff = exp(-2.0 * Math.PI * 10.0 / sr)                              // 10 Hz DC blocker
         lpAlpha = 1.0 - exp(-2.0 * Math.PI * 130.0 / sr)
-        rmsAlpha = 1.0 - exp(-1.0 / (sr * 0.035))     // 35 ms RMS prevents bass wave ripple distortion
-        compAttackCoeff = exp(-1.0 / (sr * 0.015))    // 15 ms smooth attack
-        compReleaseCoeff = exp(-1.0 / (sr * 0.160))   // 160 ms smooth release
-        limAttackCoeff = exp(-1.0 / (sr * 0.0012))    // 1.2 ms clean limiter attack
-        limReleaseCoeff = exp(-1.0 / (sr * 0.100))    // 100 ms smooth recovery
+        rmsAlpha = 1.0 - exp(-1.0 / (sr * 0.055))                              // 55 ms RMS prevents sub-bass ripple
+        compAttackCoeff = exp(-1.0 / (sr * 0.025))                             // 25 ms smooth attack
+        compReleaseCoeff = exp(-1.0 / (sr * 0.240))                            // 240 ms smooth release
+        limAttackCoeff = exp(-1.0 / (sr * 0.00085))                            // Settles >99.7% across 5 ms lookahead
+        limReleaseCoeff = exp(-1.0 / (sr * 0.220))                             // 220 ms transparent recovery
     }
 
     fun updateConfig(newConfig: ProtectionConfig) {
@@ -91,6 +112,12 @@ class SpeakerProtectionEngine {
         dcPrevOutR = 0.0
         lpEnergyL = 0.0
         lpEnergyR = 0.0
+        delayBufL.fill(0.0)
+        delayBufR.fill(0.0)
+        delayWritePos = 0
+        sampleCounter = 0L
+        dequeHead = 0
+        dequeTail = 0
         compressorGain = 1.0
         limiterGain = 1.0
         bassEnergyScale = 1.0
@@ -99,20 +126,22 @@ class SpeakerProtectionEngine {
     }
 
     /**
-     * Current dynamic bass scale factor (0.45..1.0) computed from recent low-frequency energy load.
+     * Current dynamic bass scale factor (0.75..1.0) computed from recent low-frequency energy load.
      * Consumed by BassDSPProcessor to avoid speaker cone overload.
      */
     fun getDynamicBassScale(): Double = bassEnergyScale
 
     /**
-     * Processes stereo floating-point audio buffers in-place [-1.0 .. +1.0+headroom].
+     * Processes stereo floating-point audio buffers in-place [-1.0 .. +1.0+headroom]
+     * using 5ms lookahead limiting for smooth, distortion-free bass and high output.
      */
     fun processStereoBuffer(left: DoubleArray, right: DoubleArray, frameCount: Int) {
         if (frameCount <= 0) return
         val cfg = _config.value
         val ceilingLinear = 10.0.pow(cfg.limiterCeilingDb / 20.0)
-        val compThreshold = ceilingLinear * 0.80 // ~-1.9 dB below ceiling preserves punch
+        val compThreshold = ceilingLinear * 0.84
         val ratio = cfg.compressionRatio.toDouble()
+        val windowFrames = (delayFrames + peakHoldFrames).toLong()
 
         var maxInputPeak = 1e-6
         var maxOutputPeak = 1e-6
@@ -151,7 +180,7 @@ class SpeakerProtectionEngine {
             totalSq += instSq
             bassSq += instBassSq
 
-            // 3. Soft-knee RMS Dynamic Compressor (35ms RMS avoids bass-cycle ripple buzz)
+            // 3. Soft-knee RMS Dynamic Compressor (55ms RMS prevents bass-cycle ripple buzz)
             rmsAccumulator += rmsAlpha * (instSq - rmsAccumulator)
             val rms = sqrt(rmsAccumulator)
             val targetCompGain = if (rms > compThreshold) {
@@ -164,63 +193,96 @@ class SpeakerProtectionEngine {
             val compCoeff = if (targetCompGain < compressorGain) compAttackCoeff else compReleaseCoeff
             compressorGain = compCoeff * compressorGain + (1.0 - compCoeff) * targetCompGain
 
-            l *= compressorGain
-            r *= compressorGain
+            val compL = l * compressorGain
+            val compR = r * compressorGain
 
-            // 4. Peak Limiter + Gradual Recovery
-            val postCompAbs = max(abs(l), abs(r))
-            val targetLimGain = if (cfg.limiterEnabled && postCompAbs > ceilingLinear) {
+            // 4. Push compressed sample into 5ms lookahead delay buffer
+            delayBufL[delayWritePos] = compL
+            delayBufR[delayWritePos] = compR
+            val readPos = (delayWritePos + MAX_DELAY_FRAMES - delayFrames) % MAX_DELAY_FRAMES
+            delayWritePos = (delayWritePos + 1) % MAX_DELAY_FRAMES
+
+            val delL = delayBufL[readPos]
+            val delR = delayBufR[readPos]
+
+            // Record required gain for incoming lookahead peak into O(1) monotonic deque
+            val postCompAbs = max(abs(compL), abs(compR))
+            val reqLimGain = if (cfg.limiterEnabled && postCompAbs > ceilingLinear) {
                 ceilingLinear / postCompAbs
             } else {
                 1.0
             }
 
-            val limCoeff = if (targetLimGain < limiterGain) {
+            while (dequeHead != dequeTail) {
+                val backIdx = (dequeTail - 1) and DEQUE_MASK
+                if (dequeGain[backIdx] >= reqLimGain) {
+                    dequeTail = backIdx
+                } else {
+                    break
+                }
+            }
+            dequeIdx[dequeTail] = sampleCounter
+            dequeGain[dequeTail] = reqLimGain
+            dequeTail = (dequeTail + 1) and DEQUE_MASK
+
+            val expireBefore = sampleCounter - windowFrames
+            while (dequeHead != dequeTail && dequeIdx[dequeHead] <= expireBefore) {
+                dequeHead = (dequeHead + 1) and DEQUE_MASK
+            }
+            sampleCounter++
+
+            val windowMinGain = if (cfg.limiterEnabled && dequeHead != dequeTail) {
+                dequeGain[dequeHead]
+            } else {
+                1.0
+            }
+
+            val limCoeff = if (windowMinGain < limiterGain) {
                 limAttackCoeff
             } else if (cfg.autoGainRecovery) {
                 limReleaseCoeff
             } else {
                 0.9999
             }
-            limiterGain = limCoeff * limiterGain + (1.0 - limCoeff) * targetLimGain
+            limiterGain = limCoeff * limiterGain + (1.0 - limCoeff) * windowMinGain
 
-            l *= limiterGain
-            r *= limiterGain
+            var outL = delL * limiterGain
+            var outR = delR * limiterGain
 
             val combinedGain = compressorGain * limiterGain
             if (combinedGain < minTotalGain) minTotalGain = combinedGain
 
-            // 5. Soft-clipping prevention (cubic/tanh knee above 92% ceiling)
-            val softKnee = ceilingLinear * 0.92
-            l = applySoftClipGuard(l, softKnee, ceilingLinear)
-            r = applySoftClipGuard(r, softKnee, ceilingLinear)
+            // 5. Transparent micro-peak ceiling clamp only above 99.4% ceiling
+            val softKnee = ceilingLinear * 0.994
+            outL = applySoftClipGuard(outL, softKnee, ceilingLinear)
+            outR = applySoftClipGuard(outR, softKnee, ceilingLinear)
 
-            val outAbs = max(abs(l), abs(r))
+            val outAbs = max(abs(outL), abs(outR))
             if (outAbs > maxOutputPeak) maxOutputPeak = outAbs
-            if (inAbs > 1.02 || outAbs >= ceilingLinear * 0.995) {
+            if (inAbs > 1.08 && outAbs >= ceilingLinear * 0.996) {
                 bufferClipEvents++
             }
 
-            left[i] = l
-            right[i] = r
+            left[i] = outL
+            right[i] = outR
         }
 
-        // Update Bass Energy Management scale for next buffer
+        // Update Bass Energy Management scale smoothly across buffers
         val avgBassRms = sqrt(bassSq / frameCount)
         val avgTotalRms = max(1e-5, sqrt(totalSq / frameCount))
         val bassRatio = (avgBassRms / avgTotalRms).coerceIn(0.0, 1.0)
-        bassRmsAccumulator = 0.7 * bassRmsAccumulator + 0.3 * bassRatio
+        bassRmsAccumulator = 0.85 * bassRmsAccumulator + 0.15 * bassRatio
 
-        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio || minTotalGain < 0.55) {
+        val targetBassScale = if (bassRmsAccumulator > cfg.bassEnergyLimitRatio || minTotalGain < 0.50) {
             val excess = max(0.0, bassRmsAccumulator - cfg.bassEnergyLimitRatio)
-            val limitTrim = if (minTotalGain < 0.55) (0.55 - minTotalGain) * 0.45 else 0.0
-            (1.0 - excess * 0.90 - limitTrim).coerceIn(0.75, 1.0)
+            val limitTrim = if (minTotalGain < 0.50) (0.50 - minTotalGain) * 0.40 else 0.0
+            (1.0 - excess * 0.80 - limitTrim).coerceIn(0.78, 1.0)
         } else {
             1.0
         }
-        bassEnergyScale = 0.85 * bassEnergyScale + 0.15 * targetBassScale
+        bassEnergyScale = 0.90 * bassEnergyScale + 0.10 * targetBassScale
 
-        if (bufferClipEvents > 4) {
+        if (bufferClipEvents > 6) {
             clipCounter += 1
         }
 
@@ -228,11 +290,11 @@ class SpeakerProtectionEngine {
         val outDb = (20.0 * log10(max(1e-4, maxOutputPeak))).toFloat().coerceIn(-60f, 0f)
         val gainRedDb = (20.0 * log10(max(1e-3, minTotalGain))).toFloat().coerceIn(-24f, 0f)
         val limitingNow = gainRedDb < -0.4f
-        val clipWarningNow = cfg.overloadWarningEnabled && (inDb > 1.5f || gainRedDb < -5.5f)
+        val clipWarningNow = cfg.overloadWarningEnabled && (inDb > 2.0f || gainRedDb < -6.5f)
 
         val status = when {
-            clipWarningNow -> "Overload Guard Active • Reducing Bass Gain (${String.format("%.1f", gainRedDb)} dB)"
-            limitingNow -> "Peak Limiter Active • Output Protected"
+            clipWarningNow -> "Overload Guard Active • Smooth Gain Reduction (${String.format("%.1f", gainRedDb)} dB)"
+            limitingNow -> "Lookahead Limiter Active • Zero-Clip Guard"
             bassEnergyScale < 0.92 -> "Dynamic Bass Management Active"
             else -> "Nominal • Headroom Clear"
         }

@@ -83,8 +83,9 @@ class VolumeEnhancementEngine(context: Context) {
     }
 
     /**
-     * Applies normal trim, enhanced gain, dynamic loudness, and auto-level balancing
-     * smoothly before the SpeakerProtectionEngine limiter.
+     * Applies normal trim, enhanced gain, dynamic loudness, auto-level balancing,
+     * and smooth envelope density cleanly with 100% linear sample gain (zero harmonic fuzz)
+     * before the SpeakerProtectionEngine lookahead limiter.
      */
     fun processStereoBuffer(left: DoubleArray, right: DoubleArray, frameCount: Int) {
         if (frameCount <= 0) return
@@ -98,7 +99,7 @@ class VolumeEnhancementEngine(context: Context) {
             sumSq += 0.5 * (left[i] * left[i] + right[i] * right[i])
         }
         val bufferRms = sqrt(sumSq / frameCount)
-        rmsEnvelope = 0.94 * rmsEnvelope + 0.06 * bufferRms
+        rmsEnvelope = 0.96 * rmsEnvelope + 0.04 * bufferRms
 
         // Auto Level Balancing (lifts quiet tracks toward target RMS 0.36 without cutting loud tracks)
         val targetAgc = if (st.autoLevelBalanceEnabled && rmsEnvelope > 0.004) {
@@ -106,36 +107,33 @@ class VolumeEnhancementEngine(context: Context) {
         } else {
             1.0
         }
-        agcGain = 0.96 * agcGain + 0.04 * targetAgc
+        agcGain = 0.98 * agcGain + 0.02 * targetAgc
 
-        // Dynamic Loudness boost: lifts perceived fullness and loudness contour
+        // Dynamic Loudness boost: lifts perceived fullness and loudness contour smoothly
         val systemRatio = st.systemVolumeCurrent.toDouble() / max(1, st.systemVolumeMax).toDouble()
         val loudnessFactor = if (st.dynamicLoudnessEnabled) {
             val baseContourDb = 1.4
-            val lowVolExtraDb = (1.0 - systemRatio) * 3.2
-            val quietPassageExtraDb = if (rmsEnvelope < 0.22) (0.22 - rmsEnvelope) * 14.0 else 0.0
-            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 5.2)) / 20.0)
+            val lowVolExtraDb = (1.0 - systemRatio) * 3.0
+            val quietPassageExtraDb = if (rmsEnvelope < 0.22) (0.22 - rmsEnvelope) * 12.0 else 0.0
+            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 4.8)) / 20.0)
         } else {
             1.0
         }
 
-        // Adjustable upward/soft density compression
-        val compAmount = st.compressionAmount.toDouble()
+        // Smooth envelope-based upward loudness density (no per-sample distortion/scratching!)
+        val compAmount = st.compressionAmount.toDouble().coerceIn(0.0, 1.0)
+        val densityFactor = if (compAmount > 0.02 && rmsEnvelope > 0.002) {
+            val quietness = ((0.34 - rmsEnvelope) / 0.34).coerceIn(0.0, 1.0)
+            1.0 + compAmount * 0.42 * quietness
+        } else {
+            1.0
+        }
 
-        val targetTotalGain = normalLinear * enhancedLinear * agcGain * loudnessFactor
+        val targetTotalGain = normalLinear * enhancedLinear * agcGain * loudnessFactor * densityFactor
         for (i in 0 until frameCount) {
             smoothedGainLinear += gainAlpha * (targetTotalGain - smoothedGainLinear)
-            var l = left[i] * smoothedGainLinear
-            var r = right[i] * smoothedGainLinear
-
-            if (compAmount > 0.02) {
-                val boost = 1.0 + compAmount * 0.65
-                l = (l * boost) / (1.0 + compAmount * 0.65 * kotlin.math.abs(l))
-                r = (r * boost) / (1.0 + compAmount * 0.65 * kotlin.math.abs(r))
-            }
-
-            left[i] = l
-            right[i] = r
+            left[i] = left[i] * smoothedGainLinear
+            right[i] = right[i] * smoothedGainLinear
         }
 
         val gainDb = (20.0 * log10(max(1e-4, smoothedGainLinear))).toFloat()

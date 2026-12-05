@@ -115,6 +115,65 @@ class BassDspPipelineTest {
 
     }
 
+    @Test
+    fun `max deep bass and high volume produce silky smooth sub bass without scratch distortion`() {
+        val protection = SpeakerProtectionEngine().apply {
+            configureSampleRate(48000)
+            updateConfig(ProtectionConfig(limiterEnabled = true, limiterCeilingDb = -0.5f))
+        }
+        val bass = BassDSPProcessor(protection).apply {
+            configureSampleRate(48000)
+            setSafeHighPassHz(30f, maxSafeGainDb = 16f)
+            setProfile(BassProfile.ULTRA_DEEP)
+            setIntensityPercent(100)
+        }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val volume = com.example.dsp.VolumeEnhancementEngine(ctx).apply {
+            configureSampleRate(48000)
+            setEnhancedGainDb(14.0f)
+            setDynamicLoudness(true)
+            setAutoLevelBalance(true)
+            setCompressionAmount(0.85f)
+        }
+
+        val frames = 4096
+        var outLeft = DoubleArray(frames)
+        var outRight = DoubleArray(frames)
+        var sampleIndex = 0L
+
+        // Run 6 continuous-phase buffers so all smoothers & lookahead settle completely
+        repeat(6) {
+            outLeft = DoubleArray(frames) { i ->
+                0.25 * sin(2.0 * PI * 60.0 * (sampleIndex + i) / 48000.0)
+            }
+            sampleIndex += frames
+            outRight = outLeft.copyOf()
+            bass.processStereoBuffer(outLeft, outRight, frames)
+            volume.processStereoBuffer(outLeft, outRight, frames)
+            protection.processStereoBuffer(outLeft, outRight, frames)
+        }
+
+        // Measure >350Hz scratch/buzz energy via 4th-order (cascaded 2x Butterworth) 350Hz HPF
+        val hp1 = com.example.dsp.BiquadFilter().apply {
+            configure(com.example.dsp.BiquadType.HIGH_PASS, 350.0, 48000.0, q = 0.7071)
+        }
+        val hp2 = com.example.dsp.BiquadFilter().apply {
+            configure(com.example.dsp.BiquadType.HIGH_PASS, 350.0, 48000.0, q = 0.7071)
+        }
+        val hpOut = DoubleArray(frames) { i -> hp2.processLeft(hp1.processLeft(outLeft[i])) }
+
+        val totalRms = rms(outLeft, frames)
+        val scratchRms = rms(hpOut, frames)
+        val peakOut = outLeft.maxOf { abs(it) }
+
+        assertTrue("Output peak ($peakOut) must stay cleanly guarded <= 0.96", peakOut <= 0.96)
+        assertTrue("Bass+Volume output RMS ($totalRms) must remain strong and full", totalRms >= 0.45)
+        assertTrue(
+            "High-frequency scratch/fuzz ratio (${scratchRms / totalRms}) must be < 0.5%",
+            scratchRms / totalRms < 0.005
+        )
+    }
+
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
         return DoubleArray(frames) { i -> amp * sin(2.0 * PI * 60.0 * i / 48000.0) }
     }

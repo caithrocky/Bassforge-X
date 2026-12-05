@@ -258,17 +258,17 @@ class AudioCompatibilityManager {
         val nightScale = if (bassState.nightMode) 0.65f else 1.0f
         val dpAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && globalDynamics != null
 
-        // 1. Sync BassBoost (only when changed)
+        // 1. Sync BassBoost ONLY when DynamicsProcessing is unavailable (prevents +35dB AudioFlinger clipping!)
         globalBassBoost?.let { bb ->
             runCatching {
-                val targetEnabled = bassState.isEnabled && bassState.intensityPercent > 0
+                val targetEnabled = !dpAvailable && bassState.isEnabled && bassState.intensityPercent > 0
                 if (lastBassBoostEnabled != targetEnabled) {
                     bb.enabled = targetEnabled
                     lastBassBoostEnabled = targetEnabled
                 }
                 if (targetEnabled && bb.strengthSupported) {
-                    val strength = (intensity * 1000f * nightScale)
-                        .toInt().coerceIn(0, 1000).toShort()
+                    val strength = (intensity * 900f * nightScale)
+                        .toInt().coerceIn(0, 900).toShort()
                     if (kotlin.math.abs(strength - lastBassBoostStrength) >= 10) {
                         bb.setStrength(strength)
                         lastBassBoostStrength = strength
@@ -277,7 +277,7 @@ class AudioCompatibilityManager {
             }
         }
 
-        // 2. Sync DynamicsProcessing (API 28+): differential updates avoid HAL scratching!
+        // 2. Sync DynamicsProcessing (API 28+): single unified float mastering stage with Limiter!
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             globalDynamics?.let { dp ->
                 runCatching {
@@ -290,9 +290,9 @@ class AudioCompatibilityManager {
                         val normalTrimDb = if (volumeState.normalGainPercent < 100) {
                             (20.0 * kotlin.math.log10((volumeState.normalGainPercent / 100.0).coerceAtLeast(0.05))).toFloat()
                         } else 0f
-                        val loudnessExtraDb = if (volumeState.dynamicLoudnessEnabled) 2.2f else 0f
-                        val inputGainDb = (volumeState.enhancedGainDb * 0.72f + loudnessExtraDb + normalTrimDb)
-                            .coerceIn(-12f, 14f)
+                        val loudnessExtraDb = if (volumeState.dynamicLoudnessEnabled) 1.8f else 0f
+                        val inputGainDb = (volumeState.enhancedGainDb * 0.78f + loudnessExtraDb + normalTrimDb)
+                            .coerceIn(-12f, 13.5f)
                         if (lastDpInputGainDb.isNaN() || kotlin.math.abs(inputGainDb - lastDpInputGainDb) >= 0.18f) {
                             dp.setInputGainAllChannelsTo(inputGainDb)
                             lastDpInputGainDb = inputGainDb
@@ -313,15 +313,15 @@ class AudioCompatibilityManager {
                         val bassKey = "${bassState.isEnabled}:${profile.name}:${bassState.intensityPercent}:${bassState.nightMode}:${bassState.smartVocalClarity}:${rawShelf}:${rawPunch}:${volumeState.dynamicLoudnessEnabled}"
                         if (lastDpBassKey != bassKey) {
                             lastDpBassKey = bassKey
-                            val subGain = if (bassState.isEnabled) (rawShelf * 0.96f * intensity * nightScale).coerceIn(0f, 15f) else 0f
-                            val bassPunchGain = if (bassState.isEnabled) ((rawShelf * 0.72f + rawPunch * 0.45f) * intensity * nightScale).coerceIn(0f, 15f) else 0f
+                            val subGain = if (bassState.isEnabled) (rawShelf * 0.85f * intensity * nightScale).coerceIn(0f, 12.5f) else 0f
+                            val bassPunchGain = if (bassState.isEnabled) ((rawShelf * 0.55f + rawPunch * 0.40f) * intensity * nightScale).coerceIn(0f, 10.5f) else 0f
                             val mudCut = if (bassState.isEnabled) (profile.mudCutDb * intensity).coerceIn(-6f, 0f) else 0f
                             val vocalPresence = if (bassState.isEnabled && bassState.smartVocalClarity) {
-                                (profile.vocalClarityBoostDb * (0.65f + 0.35f * intensity)).coerceIn(0f, 6f)
+                                (profile.vocalClarityBoostDb * (0.65f + 0.35f * intensity)).coerceIn(0f, 4.5f)
                             } else 0f
 
                             dp.setPreEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(bassState.isEnabled, 55f, subGain))
-                            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassState.isEnabled, 110f, bassPunchGain))
+                            dp.setPreEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(bassState.isEnabled, 105f, bassPunchGain))
                             dp.setPreEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(bassState.isEnabled, 270f, mudCut))
                             dp.setPreEqBandAllChannelsTo(3, DynamicsProcessing.EqBand(false, 1800f, 0f))
                             dp.setPreEqBandAllChannelsTo(4, DynamicsProcessing.EqBand(bassState.isEnabled && bassState.smartVocalClarity, 4500f, vocalPresence))
@@ -330,16 +330,16 @@ class AudioCompatibilityManager {
                                 0,
                                 DynamicsProcessing.MbcBand(
                                     bassState.isEnabled,
-                                    185f,
-                                    8f,
-                                    110f,
-                                    2.5f,
-                                    -15f,
-                                    4f,
+                                    180f,
+                                    18f,
+                                    180f,
+                                    2.2f,
+                                    -14f,
+                                    6f,
                                     -80f,
                                     1.0f,
-                                    (2.5f * intensity * nightScale).coerceIn(0f, 6f),
-                                    (3.2f * intensity * nightScale).coerceIn(0f, 6f)
+                                    (1.5f * intensity * nightScale).coerceIn(0f, 2.5f),
+                                    (2.5f * intensity * nightScale).coerceIn(0f, 3.5f)
                                 )
                             )
                             dp.setMbcBandAllChannelsTo(
@@ -347,15 +347,15 @@ class AudioCompatibilityManager {
                                 DynamicsProcessing.MbcBand(
                                     true,
                                     20000f,
-                                    10f,
-                                    120f,
-                                    1.8f,
+                                    20f,
+                                    200f,
+                                    1.6f,
                                     -10f,
-                                    3f,
+                                    5f,
                                     -80f,
                                     1.0f,
                                     0f,
-                                    if (volumeState.dynamicLoudnessEnabled) 1.6f else 0f
+                                    if (volumeState.dynamicLoudnessEnabled) 1.2f else 0f
                                 )
                             )
                         }
@@ -374,11 +374,11 @@ class AudioCompatibilityManager {
                             }
                         }
 
-                        // Configure Safety Limiter once to prevent HAL glitches from re-initializing limiter state
+                        // Smooth lookahead-style Limiter prevents HAL harsh clipping/pumping
                         if (!lastDpLimiterConfigured) {
                             val limiter = DynamicsProcessing.Limiter(
                                 true, true, 0,
-                                1.5f, 55f, 8.0f, -0.5f, 0f
+                                5.0f, 160f, 6.0f, -1.0f, 0f
                             )
                             dp.setLimiterAllChannelsTo(limiter)
                             lastDpLimiterConfigured = true
@@ -388,16 +388,16 @@ class AudioCompatibilityManager {
             }
         }
 
-        // 3. Sync LoudnessEnhancer differentially (never spam identical gain)
+        // 3. Sync LoudnessEnhancer ONLY as fallback when DynamicsProcessing is unavailable
         globalLoudness?.let { le ->
             runCatching {
-                val extraContour = if (volumeState.dynamicLoudnessEnabled) 200f else 0f
+                val extraContour = if (volumeState.dynamicLoudnessEnabled) 180f else 0f
                 val targetMb = if (dpAvailable) {
-                    (volumeState.enhancedGainDb * 55f).toInt().coerceIn(0, 800)
+                    0
                 } else {
-                    (volumeState.enhancedGainDb * 105f + extraContour).toInt().coerceIn(0, 1800)
+                    (volumeState.enhancedGainDb * 80f + extraContour).toInt().coerceIn(0, 1200)
                 }
-                val wantEnabled = targetMb > 25
+                val wantEnabled = !dpAvailable && targetMb > 25
                 if (lastLoudnessEnabled != wantEnabled) {
                     le.enabled = wantEnabled
                     lastLoudnessEnabled = wantEnabled
@@ -409,10 +409,10 @@ class AudioCompatibilityManager {
             }
         }
 
-        // 4. Sync HAL Equalizer only when EQ or fallback bass curve changes
+        // 4. Sync HAL Equalizer ONLY as fallback when DynamicsProcessing is unavailable
         globalEqualizer?.let { eq ->
             runCatching {
-                val shouldEnableEq = eqState.isEnabled || (!dpAvailable && bassState.isEnabled)
+                val shouldEnableEq = !dpAvailable && (eqState.isEnabled || bassState.isEnabled)
                 if (lastHalEqEnabled != shouldEnableEq) {
                     eq.enabled = shouldEnableEq
                     lastHalEqEnabled = shouldEnableEq
