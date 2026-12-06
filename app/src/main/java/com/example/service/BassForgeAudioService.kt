@@ -13,6 +13,7 @@ import android.os.IBinder
 import com.example.BassForgeApplication
 import com.example.MainActivity
 import com.example.R
+import com.example.audio.AudioSessionReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,13 +22,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Always-on Foreground Audio Engine Service when BASSFORGE X is active.
- * Displays a persistent notification with ONLY a single ON/OFF button
- * to activate or deactivate bass/audio enhancement.
+ * Foreground Audio Engine Service hosting BassEngine & AudioSessionReceiver
+ * whenever BASSFORGE X is active, with a persistent notification ON/OFF toggle.
  */
 class BassForgeAudioService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sessionReceiver: AudioSessionReceiver? = null
 
     companion object {
         const val CHANNEL_ID = "bassforge_playback_channel"
@@ -62,12 +63,21 @@ class BassForgeAudioService : Service() {
         createNotificationChannel()
         val container = (applicationContext as BassForgeApplication).container
 
+        sessionReceiver = AudioSessionReceiver(
+            onSessionOpened = { sessionId, _ ->
+                container.onAudioSessionOpened(sessionId)
+            },
+            onSessionClosed = { sessionId, _ ->
+                container.onAudioSessionClosed(sessionId)
+            }
+        ).also { it.register(this) }
+
         val initialEnabled = container.bassDspProcessor.state.value.isEnabled
         startForegroundSafely(
             buildNotification(
                 title = if (initialEnabled) "BASSFORGE X • ON" else "BASSFORGE X • OFF",
                 subtitle = if (initialEnabled) {
-                    "${container.bassDspProcessor.state.value.activeProfile.displayName} • Active"
+                    "${container.bassDspProcessor.state.value.activeProfile.displayName} • ${container.bassDspProcessor.state.value.centerHz.toInt()} Hz"
                 } else {
                     "All bass & volume effects OFF"
                 },
@@ -91,12 +101,13 @@ class BassForgeAudioService : Service() {
                     }
                     buildNotification(
                         title = "BASSFORGE X • ON",
-                        subtitle = "$nowPlaying${bassState.activeProfile.displayName} • ${device.deviceName}",
+                        subtitle = "$nowPlaying${bassState.centerHz.toInt()} Hz • ${device.deviceName}",
                         bassEnabled = true
                     )
                 }
             }.collect { notification ->
                 if (notification == null) {
+                    container.audioCompatibilityManager.releaseEffects()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 } else {
@@ -114,18 +125,23 @@ class BassForgeAudioService : Service() {
                 val nextEnabled = !container.bassDspProcessor.state.value.isEnabled
                 container.toggleBassEnabled(nextEnabled)
                 if (!nextEnabled) {
+                    container.audioCompatibilityManager.releaseEffects()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
             ACTION_DISABLE_FOREGROUND -> {
+                container.audioCompatibilityManager.releaseEffects()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             else -> {
                 if (!container.isAppOpened || !container.bassDspProcessor.state.value.isEnabled) {
+                    container.audioCompatibilityManager.releaseEffects()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
+                } else {
+                    container.syncExternalEffectsIfNeeded()
                 }
             }
         }
@@ -141,6 +157,12 @@ class BassForgeAudioService : Service() {
     }
 
     override fun onDestroy() {
+        sessionReceiver?.unregister(this)
+        sessionReceiver = null
+        val container = (applicationContext as? BassForgeApplication)?.container
+        if (container != null && !container.bassDspProcessor.state.value.isEnabled) {
+            container.audioCompatibilityManager.releaseEffects()
+        }
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -61,11 +61,17 @@ class VolumeEnhancementEngine(
         _state.value = _state.value.copy(enhancedGainDb = gainDb.coerceIn(0f, 24f))
     }
 
+    @Volatile
+    private var lastAppliedStreamVolume: Int = -1
+    @Volatile
+    private var lastStreamVolumeUpdateMs: Long = 0L
+
     /**
      * Controls the 0%..200% Volume Booster:
      * - 0%..100% scales Android's actual hardware STREAM_MUSIC volume up to 100% system max.
      * - 101%..200% locks STREAM_MUSIC at system max (100%) and applies smooth booster gain
      *   for both overall volume and active bass enhancement.
+     * Skips redundant and sub-75ms hardware setStreamVolume calls so Bluetooth AVRCP never clicks.
      */
     fun setVolumeBoosterPercent(percent: Int) {
         val clamped = percent.coerceIn(0, 200)
@@ -73,12 +79,22 @@ class VolumeEnhancementEngine(
         val mgr = audioManager ?: return
         runCatching {
             val maxVol = max(1, mgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+            val currentStream = mgr.getStreamVolume(AudioManager.STREAM_MUSIC)
             val targetStreamVol = if (clamped >= 100) {
                 maxVol
             } else {
                 kotlin.math.round((clamped / 100f) * maxVol).toInt().coerceIn(0, maxVol)
             }
-            mgr.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val isDiscretePreset = clamped == 0 || clamped == 50 || clamped == 100 || clamped == 150 || clamped == 200
+            if (targetStreamVol != currentStream &&
+                targetStreamVol != lastAppliedStreamVolume &&
+                (isDiscretePreset || now - lastStreamVolumeUpdateMs >= 75L)
+            ) {
+                mgr.setStreamVolume(AudioManager.STREAM_MUSIC, targetStreamVol, 0)
+                lastAppliedStreamVolume = targetStreamVol
+                lastStreamVolumeUpdateMs = now
+            }
             _state.value = _state.value.copy(
                 systemVolumeCurrent = mgr.getStreamVolume(AudioManager.STREAM_MUSIC),
                 systemVolumeMax = maxVol

@@ -5,6 +5,7 @@
     <string name="notification_channel_playback_desc">Persistent quick ON/OFF control for BASSFORGE X audio processing</string>
     <string name="nav_home">Home</string>
     <string name="nav_bass">Bass Engine</string>
+    <string name="nav_speaker">Speaker</string>
     <string name="nav_eq">Equalizer</string>
     <string name="nav_devices">Devices</string>
     <string name="nav_settings">Settings</string>

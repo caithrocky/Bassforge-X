@@ -141,6 +141,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             smartVocalClarity = true,
             cinemaMode = false,
             nightMode = false,
+            groundShakerMode = false,
+            selectedCenterHz = 70f,
             safeHighPassHz = deviceType.recommendedHighPassHz
         )
     }
@@ -182,6 +184,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             smartVocalClarity = smartVocalClarity,
             cinemaMode = cinemaMode,
             nightMode = nightMode,
+            groundShakerMode = groundShakerMode,
+            selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
             lastUsedTimestamp = lastUsedTimestamp
         )
@@ -213,6 +217,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             smartVocalClarity = smartVocalClarity,
             cinemaMode = cinemaMode,
             nightMode = nightMode,
+            groundShakerMode = groundShakerMode,
+            selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
             lastUsedTimestamp = lastUsedTimestamp
         )

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,8 @@ import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SpeakerScreen
+import com.example.ui.screens.TestToneScreen
 import com.example.ui.theme.BassForgeTheme
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CyanAccent
@@ -71,6 +74,7 @@ enum class BassForgeRoute(
 ) {
     HOME("home", "Home", Icons.Rounded.Home),
     BASS_ENGINE("bass_engine", "Bass", Icons.Rounded.GraphicEq),
+    SPEAKER("speaker", "Speaker", Icons.Rounded.Speaker),
     EQUALIZER("equalizer", "EQ", Icons.Rounded.Equalizer),
     DEVICES("devices", "Devices", Icons.Rounded.Bluetooth),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
@@ -134,6 +138,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
     val activeProfile by vm.activeSpeakerProfile.collectAsStateWithLifecycle()
     val savedProfiles by vm.savedProfiles.collectAsStateWithLifecycle()
     val compatibilityReport by vm.compatibilityReport.collectAsStateWithLifecycle()
+    val bassEngineTelemetry by vm.bassEngineTelemetry.collectAsStateWithLifecycle()
     val visualizerFrame by vm.visualizerFrame.collectAsStateWithLifecycle()
     val externalMediaState by vm.externalMediaState.collectAsStateWithLifecycle()
     val appSettings by vm.appSettings.collectAsStateWithLifecycle()
@@ -274,12 +279,15 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onToggleVocalClarity = vm::setSmartVocalClarity,
                             onToggleNightMode = vm::setNightMode,
                             onToggleCinemaMode = vm::setCinemaMode,
+                            onToggleGroundShaker = vm::setGroundShakerMode,
                             onMediaPlayPause = vm::toggleExternalPlayPause,
                             onMediaNext = vm::externalNext,
                             onMediaPrev = vm::externalPrev,
                             onNavigateToBassEngine = { navigateTo(BassForgeRoute.BASS_ENGINE) },
                             onNavigateToDevices = { navigateTo(BassForgeRoute.DEVICES) },
-                            onNavigateToSettings = { navigateTo(BassForgeRoute.SETTINGS) }
+                            onNavigateToSettings = { navigateTo(BassForgeRoute.SETTINGS) },
+                            onSelectCenterHz = vm::setCenterHz,
+                            onNavigateToTestTone = { navController.navigate("test_tone") }
                         )
                     }
 
@@ -302,12 +310,52 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                                 vm.setCinemaMode(cinema ?: bassState.cinemaMode)
                                 vm.setNightMode(night ?: bassState.nightMode)
                             },
+                            onGroundShakerModeChange = vm::setGroundShakerMode,
                             onUpdateProtectionConfig = vm::updateProtectionConfig,
                             onDynamicLoudnessChange = vm::setDynamicLoudness,
                             onAutoLevelChange = vm::setAutoLevelBalance,
                             onPlayTone = vm::playCalibrationTone,
-                            onPlaySweep = vm::playCalibrationSweep,
-                            onStopTone = vm::stopCalibrationTone
+                            onPlaySweep = { vm.playCalibrationSweep(20f, 200f) },
+                            onStopTone = vm::stopCalibrationTone,
+                            onSelectCenterHz = vm::setCenterHz,
+                            onOpenTestToneLab = { navController.navigate("test_tone") }
+                        )
+                    }
+
+                    composable(BassForgeRoute.SPEAKER.route) {
+                        SpeakerScreen(
+                            bassState = bassState,
+                            volumeState = volumeState,
+                            protectionTelemetry = protectionTelemetry,
+                            visualizerFrame = visualizerFrame,
+                            activeDevice = activeDevice,
+                            externalMediaState = externalMediaState,
+                            calibrationState = calibrationState,
+                            hasRecordAudioPermission = vm.hasRecordAudioPermission(),
+                            onEnableVisualizer = { vm.setExternalVisualizerEnabled(true) },
+                            onToggleBass = vm::toggleBass,
+                            onToggleGroundShaker = vm::setGroundShakerMode,
+                            onBassIntensityChange = vm::setBassIntensity,
+                            onVolumeBoosterChange = vm::setVolumeBoosterPercent,
+                            onEnhancedGainChange = vm::setEnhancedGainDb,
+                            onPlayTestPulse = vm::playCalibrationTone,
+                            onStopTestPulse = vm::stopCalibrationTone
+                        )
+                    }
+
+                    composable("test_tone") {
+                        TestToneScreen(
+                            bassState = bassState,
+                            engineTelemetry = bassEngineTelemetry,
+                            calibrationState = calibrationState,
+                            evalMagnitudeDb = vm::totalMagnitudeDbAt,
+                            onToggleBass = vm::toggleBass,
+                            onIntensityChange = vm::setBassIntensity,
+                            onSelectCenterHz = vm::setCenterHz,
+                            onPlayTone = vm::playCalibrationTone,
+                            onPlaySweep20To200 = { vm.playCalibrationSweep(20f, 200f) },
+                            onStopTone = vm::stopCalibrationTone,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 

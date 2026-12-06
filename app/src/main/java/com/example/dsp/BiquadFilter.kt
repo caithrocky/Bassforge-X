@@ -143,6 +143,11 @@ class BiquadFilter {
 
     fun processLeft(input: Double): Double {
         val out = b0 * input + z1L
+        if (!out.isFinite()) {
+            z1L = 0.0
+            z2L = 0.0
+            return 0.0
+        }
         z1L = b1 * input - a1 * out + z2L
         z2L = b2 * input - a2 * out
         return out
@@ -150,6 +155,11 @@ class BiquadFilter {
 
     fun processRight(input: Double): Double {
         val out = b0 * input + z1R
+        if (!out.isFinite()) {
+            z1R = 0.0
+            z2R = 0.0
+            return 0.0
+        }
         z1R = b1 * input - a1 * out + z2R
         z2R = b2 * input - a2 * out
         return out

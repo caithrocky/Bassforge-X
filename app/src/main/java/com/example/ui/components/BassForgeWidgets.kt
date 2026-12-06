@@ -864,3 +864,59 @@ private fun TelemetryStatCell(
         )
     }
 }
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun BassFrequencyChipStrip(
+    selectedCenterHz: Float,
+    onSelectCenterHz: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeBand = com.example.domain.model.BassFrequencyBand.closestTo(selectedCenterHz)
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        com.example.domain.model.BassFrequencyBand.entries.forEach { band ->
+            val selected = band == activeBand
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) ElectricBlue.copy(alpha = 0.22f) else ConsoleRecess,
+                animationSpec = tween(durationMillis = 180),
+                label = "chipBg_${band.name}"
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (selected) CyanAccent else CardBorder,
+                animationSpec = tween(durationMillis = 180),
+                label = "chipBorder_${band.name}"
+            )
+            Surface(
+                onClick = { onSelectCenterHz(band.centerHz) },
+                shape = RoundedCornerShape(10.dp),
+                color = bgColor,
+                border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                modifier = Modifier.testTag("freq_chip_${band.centerHz.toInt()}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = band.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) CyanAccent else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${band.centerHz.toInt()} Hz",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) ElectricBlueBright else TextMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}

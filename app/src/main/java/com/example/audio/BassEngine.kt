@@ -1,0 +1,720 @@
+package com.example.audio
+
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.Equalizer
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+/**
+ * Core Android audiofx bass and vocal-clearance engine.
+ * Uses API 28+ DynamicsProcessing (time-resolution variant, 4-band Pre-EQ + Limiter)
+ * paired with BassBoost (<= 600), with a continuous glitch-free ~65 ms parameter smoother
+ * (cached HAL writes so sliders never cause zipper clicks or Bluetooth A2DP scratches) and
+ * getBandFreqRange-based Equalizer + BassBoost fallback for pre-API 28 / OEM failures.
+ */
+class BassEngine(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+) {
+    data class EngineTelemetry(
+        val attachedSessions: List<Int> = emptyList(),
+        val usingSessionZeroFallback: Boolean = false,
+        val usingDynamicsProcessing: Boolean = false,
+        val usingFallbackEqualizer: Boolean = false,
+        val appliedInputGainDb: Float = 0f,
+        val appliedPreEqBassDb: Float = 0f,
+        val appliedBassBoostStrength: Int = 0,
+        val isActive: Boolean = false
+    )
+
+    data class PreEqBandSpec(
+        val cutoffHz: Float,
+        val gainDb: Float
+    )
+
+    private data class SessionFxBundle(
+        val sessionId: Int,
+        var dynamics: DynamicsProcessing? = null,
+        var bassBoost: BassBoost? = null,
+        var fallbackEqualizer: Equalizer? = null,
+        var userEqualizer: Equalizer? = null,
+        // Cached HAL state so continuous interpolation never spams redundant HAL resets
+        var lastDpEnabled: Boolean = false,
+        var lastInputGainDb: Float = Float.NaN,
+        var lastBandCutoffs: FloatArray = FloatArray(4) { Float.NaN },
+        var lastBandGains: FloatArray = FloatArray(4) { Float.NaN },
+        var lastLimiterProtection: Boolean? = null,
+        var lastLimiterThresholdDb: Float = Float.NaN,
+        var lastBassEnabled: Boolean = false,
+        var lastBassStrength: Int = -1,
+        var lastFallbackEnabled: Boolean = false,
+        var lastFallbackBandsMb: ShortArray? = null,
+        var lastUserEqEnabled: Boolean = false,
+        var lastUserEqBandsMb: ShortArray? = null
+    )
+
+    private val lock = Any()
+    private val activeAppSessions = LinkedHashSet<Int>()
+    private val bundles = LinkedHashMap<Int, SessionFxBundle>()
+
+    private val _telemetry = MutableStateFlow(EngineTelemetry())
+    val telemetry: StateFlow<EngineTelemetry> = _telemetry.asStateFlow()
+
+    private var interpolatorJob: Job? = null
+
+    // Smoothed state
+    private var currentBoost01 = 0f
+    private var currentCenterHz = 70f
+    private var currentExtraGainDb = 0f
+    private var currentLimiterThresholdDb = DEFAULT_LIMITER_THRESHOLD_DB
+
+    // Target state
+    private var targetEnabled = false
+    private var targetBoost01 = 0f
+    private var targetCenterHz = 70f
+    private var targetExtraGainDb = 0f
+    private var targetBluetoothOutput = false
+    private var targetGroundShakerMode = false
+    private var targetProtectionEnabled = true
+    private var targetLimiterThresholdDb = DEFAULT_LIMITER_THRESHOLD_DB
+    private var targetUserEqEnabled = false
+    private var targetUserEqFreqsHz = FloatArray(0)
+    private var targetUserEqGainsDb = FloatArray(0)
+
+    private var lastLimiterGroundShaker: Boolean? = null
+
+    companion object {
+        const val RAMP_DURATION_MS = 64L
+        const val RAMP_STEPS = 8
+        const val INTERPOLATION_TICK_MS = 8L
+        const val MAX_BASS_BOOST_STRENGTH = 600
+        const val VOCAL_CLEARANCE_HZ = 350f
+        const val HIGH_SHELF_HOLD_HZ = 20000f
+        const val DEFAULT_LIMITER_THRESHOLD_DB = -2.0f
+        const val LIMITER_ATTACK_MS = 1.0f
+        const val LIMITER_RELEASE_MS = 80.0f
+        const val GROUND_SHAKER_RELEASE_MS = 115.0f
+        const val LIMITER_RATIO = 10.0f
+
+        /**
+         * Headroom applied first before boosting low frequencies.
+         * Keeps Bluetooth A2DP encoders safe from positive pre-clipping even when volume booster is high.
+         */
+        fun computeInputGainDb(
+            boost01: Float,
+            extraVolumeGainDb: Float = 0f,
+            groundShakerMode: Boolean = false
+        ): Float {
+            val b = boost01.coerceIn(0f, 1f)
+            val baseHeadroom = if (groundShakerMode) {
+                -(11.2f * b * 0.62f)
+            } else {
+                -(9.0f * b * 0.6f)
+            }
+            if (extraVolumeGainDb <= 0f) {
+                return baseHeadroom.coerceIn(-12.0f, 0f)
+            }
+            return (baseHeadroom + extraVolumeGainDb * 0.55f).coerceIn(-12.0f, 3.8f)
+        }
+
+        /**
+         * Computes the 4 Pre-EQ bands in exact order:
+         * 0: centerHz -> +9 * boost01 dB
+         * 1: centerHz * 2.2 -> +4.5 * boost01 dB (half of band 0)
+         * 2: 350 Hz -> -1.5 * boost01 dB (vocal clearance)
+         * 3: 20000 Hz -> 0 dB (highs untouched)
+         * Ensures strictly ascending frequencies for DynamicsProcessing when upper chips (>= 220 Hz) are chosen.
+         */
+        fun computePreEqBands(
+            boost01: Float,
+            centerHz: Float,
+            groundShakerMode: Boolean = false
+        ): List<PreEqBandSpec> {
+            val b = boost01.coerceIn(0f, 1f)
+            val c = if (groundShakerMode) {
+                minOf(centerHz, 48f).coerceIn(36f, 48f)
+            } else {
+                centerHz.coerceIn(20f, 18000f)
+            }
+            val band0Gain = if (groundShakerMode) 11.5f * b else 9.0f * b
+            val band1Freq = if (groundShakerMode) {
+                (c * 1.95f).coerceIn(c + 10f, 19500f)
+            } else {
+                (c * 2.2f).coerceIn(c + 10f, 19500f)
+            }
+            val band1Gain = if (groundShakerMode) 5.5f * b else band0Gain * 0.5f
+            val band2Gain = if (groundShakerMode) -2.4f * b else -1.5f * b
+
+            val raw = listOf(
+                PreEqBandSpec(c, band0Gain),
+                PreEqBandSpec(band1Freq, band1Gain),
+                PreEqBandSpec(VOCAL_CLEARANCE_HZ, band2Gain),
+                PreEqBandSpec(HIGH_SHELF_HOLD_HZ, 0f)
+            )
+
+            val sorted = raw.sortedBy { it.cutoffHz }.toMutableList()
+            for (i in 1 until sorted.size) {
+                val minAllowed = (sorted[i - 1].cutoffHz + 10f).coerceAtMost(HIGH_SHELF_HOLD_HZ)
+                if (sorted[i].cutoffHz < minAllowed) {
+                    sorted[i] = sorted[i].copy(cutoffHz = minAllowed)
+                }
+            }
+            return sorted
+        }
+
+        /** BassBoost strength capped strictly at 600 (never above 600). */
+        fun computeBassBoostStrength(boost01: Float): Short {
+            val b = boost01.coerceIn(0f, 1f)
+            return (MAX_BASS_BOOST_STRENGTH * b).roundToInt().coerceIn(0, MAX_BASS_BOOST_STRENGTH).toShort()
+        }
+
+        /**
+         * Maps any hardware Equalizer band [bandMinHz, bandMaxHz] (from getBandFreqRange)
+         * smoothly onto the BassEngine target curve without hardcoding band indexes.
+         */
+        fun computeFallbackBandGainDb(
+            bandMinHz: Float,
+            bandMaxHz: Float,
+            boost01: Float,
+            centerHz: Float,
+            groundShakerMode: Boolean = false
+        ): Float {
+            val b = boost01.coerceIn(0f, 1f)
+            if (b <= 0.001f) return 0f
+
+            val safeMin = bandMinHz.coerceAtLeast(20f)
+            val safeMax = bandMaxHz.coerceAtLeast(safeMin + 1f)
+            val bandCenter = kotlin.math.sqrt(safeMin * safeMax)
+
+            val effCenter = if (groundShakerMode) minOf(centerHz, 48f).coerceAtLeast(36f) else centerHz
+            val mainGain = if (groundShakerMode) 11.5f * b else 9.0f * b
+            val shoulderHz = (effCenter * if (groundShakerMode) 1.95f else 2.2f).coerceIn(effCenter + 10f, 19500f)
+            val shoulderGain = if (groundShakerMode) 5.5f * b else mainGain * 0.5f
+            val vocalDipGain = if (groundShakerMode) -2.4f * b else -1.5f * b
+
+            fun proximity(targetHz: Float, widthOctaves: Float): Float {
+                if (targetHz in safeMin..safeMax) return 1.0f
+                val distOctaves = abs(ln(bandCenter.toDouble() / targetHz.toDouble()) / ln(2.0)).toFloat()
+                return (1.0f - (distOctaves / widthOctaves)).coerceIn(0f, 1f)
+            }
+
+            val mainContrib = mainGain * proximity(effCenter, 0.9f)
+            val shoulderContrib = shoulderGain * proximity(shoulderHz, 0.9f)
+            val dipContrib = vocalDipGain * proximity(VOCAL_CLEARANCE_HZ, 0.75f)
+
+            return (mainContrib + shoulderContrib + dipContrib).coerceIn(-6.0f, 12.0f)
+        }
+    }
+
+    fun onAudioSessionOpened(sessionId: Int) {
+        if (sessionId <= 0 || sessionId == AudioEffect.ERROR_BAD_VALUE) return
+        synchronized(lock) {
+            activeAppSessions.add(sessionId)
+            if (bundles.containsKey(0)) {
+                releaseSessionLocked(0)
+            }
+            if (targetEnabled && !bundles.containsKey(sessionId)) {
+                val hadBundles = bundles.isNotEmpty()
+                attachBundleLocked(sessionId)
+                if (!hadBundles) {
+                    // Fade in cleanly from 0 when starting a fresh session
+                    currentBoost01 = 0f
+                    currentExtraGainDb = 0f
+                    applyParametersLocked(0f, currentCenterHz, 0f, currentLimiterThresholdDb)
+                    startInterpolatorIfNeededLocked()
+                } else {
+                    applyParametersLocked(currentBoost01, currentCenterHz, currentExtraGainDb, currentLimiterThresholdDb)
+                }
+            }
+            publishTelemetryLocked()
+        }
+    }
+
+    fun onAudioSessionClosed(sessionId: Int) {
+        if (sessionId <= 0 || sessionId == AudioEffect.ERROR_BAD_VALUE) return
+        synchronized(lock) {
+            activeAppSessions.remove(sessionId)
+            releaseSessionLocked(sessionId)
+            if (targetEnabled && activeAppSessions.isEmpty() && !bundles.containsKey(0)) {
+                attachBundleLocked(0)
+                applyParametersLocked(currentBoost01, currentCenterHz, currentExtraGainDb, currentLimiterThresholdDb)
+            }
+            publishTelemetryLocked()
+        }
+    }
+
+    fun getActiveSessionIds(): List<Int> = synchronized(lock) { activeAppSessions.toList() }
+
+    /**
+     * Updates boost intensity (0..1), selected centerHz, protection settings, Bluetooth safety,
+     * and optional volume/EQ, using a continuous non-cancelling interpolator so dragging sliders
+     * never produces zipper noise or HAL clicks.
+     */
+    fun updateConfiguration(
+        enabled: Boolean,
+        boost01: Float,
+        centerHz: Float,
+        extraVolumeGainDb: Float = 0f,
+        protectionEnabled: Boolean = true,
+        limiterThresholdDb: Float = DEFAULT_LIMITER_THRESHOLD_DB,
+        userEqEnabled: Boolean = false,
+        userEqFreqsHz: FloatArray = FloatArray(0),
+        userEqGainsDb: FloatArray = FloatArray(0),
+        immediate: Boolean = false,
+        isBluetoothOutput: Boolean = false,
+        groundShakerMode: Boolean = false
+    ) {
+        if (!enabled) {
+            disableAndReleaseAll()
+            return
+        }
+
+        val clampedBoost = boost01.coerceIn(0f, 1f)
+        val clampedCenter = centerHz.coerceIn(20f, 18000f)
+        val clampedExtra = extraVolumeGainDb.coerceIn(0f, 10.5f)
+        val btSafetyMargin = if (isBluetoothOutput && (clampedExtra > 1.0f || clampedBoost > 0.72f || groundShakerMode)) {
+            ((clampedExtra / 10.5f) * 0.9f + (clampedBoost * 0.5f) + (if (groundShakerMode) 0.35f else 0f))
+                .coerceIn(0f, 1.6f)
+        } else 0f
+        val effectiveThreshold = (minOf(DEFAULT_LIMITER_THRESHOLD_DB, limiterThresholdDb) - btSafetyMargin)
+            .coerceIn(-6.0f, -0.5f)
+
+        synchronized(lock) {
+            val wasInactive = !targetEnabled || bundles.isEmpty()
+            targetEnabled = true
+            targetBoost01 = clampedBoost
+            targetCenterHz = clampedCenter
+            targetExtraGainDb = clampedExtra
+            targetBluetoothOutput = isBluetoothOutput
+            targetGroundShakerMode = groundShakerMode
+            targetProtectionEnabled = protectionEnabled
+            targetLimiterThresholdDb = effectiveThreshold
+            targetUserEqEnabled = userEqEnabled
+            targetUserEqFreqsHz = userEqFreqsHz
+            targetUserEqGainsDb = userEqGainsDb
+
+            ensureDesiredSessionsAttachedLocked()
+            if (bundles.isEmpty()) {
+                publishTelemetryLocked()
+                return
+            }
+
+            if (immediate) {
+                interpolatorJob?.cancel()
+                interpolatorJob = null
+                currentBoost01 = clampedBoost
+                currentCenterHz = clampedCenter
+                currentExtraGainDb = clampedExtra
+                currentLimiterThresholdDb = effectiveThreshold
+                applyParametersLocked(currentBoost01, currentCenterHz, currentExtraGainDb, currentLimiterThresholdDb)
+                publishTelemetryLocked()
+                return
+            }
+
+            if (wasInactive) {
+                currentBoost01 = 0f
+                currentExtraGainDb = 0f
+                currentCenterHz = clampedCenter
+                currentLimiterThresholdDb = effectiveThreshold
+                applyParametersLocked(0f, currentCenterHz, 0f, currentLimiterThresholdDb)
+            }
+
+            startInterpolatorIfNeededLocked()
+        }
+    }
+
+    private fun startInterpolatorIfNeededLocked() {
+        if (interpolatorJob?.isActive == true) return
+        interpolatorJob = scope.launch {
+            while (isActive) {
+                delay(INTERPOLATION_TICK_MS)
+                var done = false
+                synchronized(lock) {
+                    if (!targetEnabled || bundles.isEmpty()) {
+                        done = true
+                    } else {
+                        val bDiff = targetBoost01 - currentBoost01
+                        val cDiff = targetCenterHz - currentCenterHz
+                        val eDiff = targetExtraGainDb - currentExtraGainDb
+                        val lDiff = targetLimiterThresholdDb - currentLimiterThresholdDb
+
+                        if (abs(bDiff) < 0.004f &&
+                            abs(cDiff) < 0.8f &&
+                            abs(eDiff) < 0.04f &&
+                            abs(lDiff) < 0.04f
+                        ) {
+                            currentBoost01 = targetBoost01
+                            currentCenterHz = targetCenterHz
+                            currentExtraGainDb = targetExtraGainDb
+                            currentLimiterThresholdDb = targetLimiterThresholdDb
+                            done = true
+                        } else {
+                            // Exponential ~65ms smooth glide without ever stepping or resetting mid-drag
+                            val alpha = 0.24f
+                            currentBoost01 += bDiff * alpha
+                            currentCenterHz += cDiff * alpha
+                            currentExtraGainDb += eDiff * alpha
+                            currentLimiterThresholdDb += lDiff * alpha
+                        }
+                        applyParametersLocked(
+                            currentBoost01,
+                            currentCenterHz,
+                            currentExtraGainDb,
+                            currentLimiterThresholdDb
+                        )
+                        publishTelemetryLocked()
+                    }
+                }
+                if (done) break
+            }
+            synchronized(lock) {
+                interpolatorJob = null
+            }
+        }
+    }
+
+    /** Releases every attached audiofx handle immediately when engine is turned OFF or destroyed. */
+    fun disableAndReleaseAll() {
+        interpolatorJob?.cancel()
+        interpolatorJob = null
+        synchronized(lock) {
+            targetEnabled = false
+            targetBoost01 = 0f
+            targetExtraGainDb = 0f
+            currentBoost01 = 0f
+            currentExtraGainDb = 0f
+            currentLimiterThresholdDb = DEFAULT_LIMITER_THRESHOLD_DB
+            val sessionIds = bundles.keys.toList()
+            for (sid in sessionIds) {
+                releaseSessionLocked(sid)
+            }
+            bundles.clear()
+            publishTelemetryLocked()
+        }
+    }
+
+    private fun ensureDesiredSessionsAttachedLocked() {
+        val desiredSessions = if (activeAppSessions.isNotEmpty()) {
+            activeAppSessions.toList()
+        } else {
+            listOf(0)
+        }
+        val toRemove = bundles.keys.filter { it !in desiredSessions }
+        toRemove.forEach { releaseSessionLocked(it) }
+        desiredSessions.forEach { sid ->
+            if (!bundles.containsKey(sid)) {
+                attachBundleLocked(sid)
+            }
+        }
+    }
+
+    private fun attachBundleLocked(sessionId: Int) {
+        val bundle = SessionFxBundle(sessionId)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bundle.dynamics = runCatching {
+                val cfg = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
+                    2,
+                    true,
+                    4,
+                    false,
+                    0,
+                    false,
+                    0,
+                    true
+                ).build()
+                createWithPriority { pri -> DynamicsProcessing(pri, sessionId, cfg) }
+            }.getOrNull()
+        }
+
+        bundle.bassBoost = runCatching {
+            createWithPriority { pri -> BassBoost(pri, sessionId) }
+        }.getOrNull()
+
+        if (bundle.dynamics == null) {
+            bundle.fallbackEqualizer = runCatching {
+                createWithPriority { pri -> Equalizer(pri, sessionId) }
+            }.getOrNull()
+        }
+
+        if (bundle.dynamics != null || bundle.bassBoost != null || bundle.fallbackEqualizer != null) {
+            bundles[sessionId] = bundle
+        }
+    }
+
+    private fun applyParametersLocked(
+        boost01: Float,
+        centerHz: Float,
+        extraGainDb: Float,
+        limiterThresholdDb: Float
+    ) {
+        val gsMode = targetGroundShakerMode
+        val inputGainDb = computeInputGainDb(boost01, extraGainDb, gsMode)
+        val preEqBands = computePreEqBands(boost01, centerHz, gsMode)
+
+        val btBassTaper = if (targetBluetoothOutput && (extraGainDb > 2.5f || gsMode)) {
+            val baseTaper = if (extraGainDb > 2.5f) (1.0f - ((extraGainDb - 2.5f) / 24.0f)) else 1.0f
+            (baseTaper * (if (gsMode) 0.94f else 1.0f)).coerceIn(0.72f, 1.0f)
+        } else 1.0f
+        val bassStrength = computeBassBoostStrength((boost01 * (if (gsMode) 1.08f else 1.0f)).coerceIn(0f, 1f) * btBassTaper).toInt()
+
+        bundles.values.forEach { bundle ->
+            val dp = bundle.dynamics
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
+                val dpOk = runCatching {
+                    if (!bundle.lastDpEnabled) {
+                        dp.enabled = true
+                        bundle.lastDpEnabled = true
+                    }
+
+                    if (bundle.lastInputGainDb.isNaN() || abs(inputGainDb - bundle.lastInputGainDb) >= 0.05f) {
+                        dp.setInputGainAllChannelsTo(inputGainDb)
+                        bundle.lastInputGainDb = inputGainDb
+                    }
+
+                    for (idx in 0 until 4) {
+                        val spec = preEqBands[idx]
+                        val prevCut = bundle.lastBandCutoffs[idx]
+                        val prevGain = bundle.lastBandGains[idx]
+                        if (prevCut.isNaN() || abs(spec.cutoffHz - prevCut) >= 1.5f ||
+                            prevGain.isNaN() || abs(spec.gainDb - prevGain) >= 0.05f
+                        ) {
+                            dp.setPreEqBandAllChannelsTo(
+                                idx,
+                                DynamicsProcessing.EqBand(true, spec.cutoffHz, spec.gainDb)
+                            )
+                            bundle.lastBandCutoffs[idx] = spec.cutoffHz
+                            bundle.lastBandGains[idx] = spec.gainDb
+                        }
+                    }
+
+                    if (bundle.lastLimiterProtection != targetProtectionEnabled ||
+                        lastLimiterGroundShaker != gsMode ||
+                        bundle.lastLimiterThresholdDb.isNaN() ||
+                        abs(limiterThresholdDb - bundle.lastLimiterThresholdDb) >= 0.1f
+                    ) {
+                        val limiter = DynamicsProcessing.Limiter(
+                            true,
+                            targetProtectionEnabled,
+                            0,
+                            LIMITER_ATTACK_MS,
+                            if (gsMode) GROUND_SHAKER_RELEASE_MS else LIMITER_RELEASE_MS,
+                            LIMITER_RATIO,
+                            limiterThresholdDb,
+                            0f
+                        )
+                        dp.setLimiterAllChannelsTo(limiter)
+                        bundle.lastLimiterProtection = targetProtectionEnabled
+                        bundle.lastLimiterThresholdDb = limiterThresholdDb
+                        lastLimiterGroundShaker = gsMode
+                    }
+                    true
+                }.getOrDefault(false)
+
+                if (!dpOk && bundle.fallbackEqualizer == null) {
+                    runCatching { dp.release() }
+                    bundle.dynamics = null
+                    bundle.fallbackEqualizer = runCatching {
+                        createWithPriority { pri -> Equalizer(pri, bundle.sessionId) }
+                    }.getOrNull()
+                }
+            }
+
+            // 7. BassBoost: strength = 600 * boost01 (never above 600), debounced to prevent HAL stepping clicks
+            bundle.bassBoost?.let { bb ->
+                runCatching {
+                    val shouldEnable = bassStrength > 0
+                    if (shouldEnable) {
+                        if (!bundle.lastBassEnabled) {
+                            bb.enabled = true
+                            bundle.lastBassEnabled = true
+                        }
+                        if (bb.strengthSupported &&
+                            (bundle.lastBassStrength < 0 || abs(bassStrength - bundle.lastBassStrength) >= 6)
+                        ) {
+                            bb.setStrength(bassStrength.toShort())
+                            bundle.lastBassStrength = bassStrength
+                        }
+                    } else if (bundle.lastBassEnabled) {
+                        if (bb.strengthSupported && bundle.lastBassStrength != 0) {
+                            bb.setStrength(0)
+                            bundle.lastBassStrength = 0
+                        }
+                        bb.enabled = false
+                        bundle.lastBassEnabled = false
+                    }
+                }
+            }
+
+            // Fallback Equalizer (Android < 9 or DynamicsProcessing unavailable)
+            bundle.fallbackEqualizer?.let { eq ->
+                runCatching {
+                    if (!bundle.lastFallbackEnabled) {
+                        eq.enabled = true
+                        bundle.lastFallbackEnabled = true
+                    }
+                    val numBands = eq.numberOfBands.toInt()
+                    val prevLevels = bundle.lastFallbackBandsMb ?: ShortArray(numBands) { Short.MIN_VALUE }
+                        .also { bundle.lastFallbackBandsMb = it }
+                    val levelRange = eq.bandLevelRange
+                    val minMb = levelRange[0].toInt()
+                    val maxMb = levelRange[1].toInt()
+                    val headroomCutDb = -(boost01 * 3.5f + extraGainDb * 0.22f)
+
+                    for (b in 0 until numBands) {
+                        val rangeHz = eq.getBandFreqRange(b.toShort())
+                        val bandMinHz = rangeHz[0] / 1000f
+                        val bandMaxHz = rangeHz[1] / 1000f
+                        val bassDb = computeFallbackBandGainDb(bandMinHz, bandMaxHz, boost01, centerHz, gsMode)
+                        val eqDb = if (targetUserEqEnabled) {
+                            sampleUserEqForBand(bandMinHz, bandMaxHz)
+                        } else 0f
+                        val totalDb = bassDb + eqDb + extraGainDb * 0.40f + headroomCutDb
+                        val mb = (totalDb * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
+                        if (prevLevels[b] == Short.MIN_VALUE || abs(mb - prevLevels[b]) >= 20) {
+                            eq.setBandLevel(b.toShort(), mb)
+                            prevLevels[b] = mb
+                        }
+                    }
+                }
+            }
+
+            // Standalone optional user graphic EQ (OFF by default; only attached if user enables Equalizer)
+            if (bundle.fallbackEqualizer == null) {
+                if (targetUserEqEnabled) {
+                    if (bundle.userEqualizer == null) {
+                        bundle.userEqualizer = runCatching {
+                            createWithPriority { pri -> Equalizer(pri, bundle.sessionId) }
+                        }.getOrNull()
+                    }
+                    bundle.userEqualizer?.let { eq ->
+                        runCatching {
+                            if (!bundle.lastUserEqEnabled) {
+                                eq.enabled = true
+                                bundle.lastUserEqEnabled = true
+                            }
+                            val numBands = eq.numberOfBands.toInt()
+                            val prevLevels = bundle.lastUserEqBandsMb ?: ShortArray(numBands) { Short.MIN_VALUE }
+                                .also { bundle.lastUserEqBandsMb = it }
+                            val levelRange = eq.bandLevelRange
+                            val minMb = levelRange[0].toInt()
+                            val maxMb = levelRange[1].toInt()
+                            for (b in 0 until numBands) {
+                                val rangeHz = eq.getBandFreqRange(b.toShort())
+                                val bandMinHz = rangeHz[0] / 1000f
+                                val bandMaxHz = rangeHz[1] / 1000f
+                                val eqDb = sampleUserEqForBand(bandMinHz, bandMaxHz)
+                                val mb = (eqDb * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
+                                if (prevLevels[b] == Short.MIN_VALUE || abs(mb - prevLevels[b]) >= 20) {
+                                    eq.setBandLevel(b.toShort(), mb)
+                                    prevLevels[b] = mb
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    bundle.userEqualizer?.let { eq ->
+                        runCatching {
+                            eq.enabled = false
+                            eq.release()
+                        }
+                        bundle.userEqualizer = null
+                        bundle.lastUserEqEnabled = false
+                        bundle.lastUserEqBandsMb = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sampleUserEqForBand(bandMinHz: Float, bandMaxHz: Float): Float {
+        if (targetUserEqFreqsHz.isEmpty() || targetUserEqGainsDb.isEmpty()) return 0f
+        val center = kotlin.math.sqrt(bandMinHz.coerceAtLeast(20f) * bandMaxHz.coerceAtLeast(21f))
+        var bestIdx = 0
+        var minDist = Float.MAX_VALUE
+        for (i in targetUserEqFreqsHz.indices) {
+            val d = abs(ln(center.toDouble() / targetUserEqFreqsHz[i].coerceAtLeast(20f).toDouble())).toFloat()
+            if (d < minDist) {
+                minDist = d
+                bestIdx = i
+            }
+        }
+        return targetUserEqGainsDb.getOrElse(bestIdx) { 0f }
+    }
+
+    private fun releaseSessionLocked(sessionId: Int) {
+        val bundle = bundles.remove(sessionId) ?: return
+        runCatching {
+            bundle.bassBoost?.let { bb ->
+                if (bb.strengthSupported) bb.setStrength(0)
+                bb.enabled = false
+                bb.release()
+            }
+        }
+        runCatching {
+            bundle.fallbackEqualizer?.let { eq ->
+                eq.enabled = false
+                eq.release()
+            }
+        }
+        runCatching {
+            bundle.userEqualizer?.let { eq ->
+                eq.enabled = false
+                eq.release()
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                bundle.dynamics?.let { dp ->
+                    dp.setInputGainAllChannelsTo(0f)
+                    dp.enabled = false
+                    dp.release()
+                }
+            }
+        }
+    }
+
+    private fun publishTelemetryLocked() {
+        val attachedIds = bundles.keys.toList()
+        val hasDp = bundles.values.any { it.dynamics != null }
+        val hasFallbackEq = bundles.values.any { it.fallbackEqualizer != null }
+        val boost = if (targetEnabled) currentBoost01 else 0f
+        val gsMode = targetEnabled && targetGroundShakerMode
+        val inputGain = if (targetEnabled) computeInputGainDb(boost, currentExtraGainDb, gsMode) else 0f
+        val preBass = if (targetEnabled) (if (gsMode) 11.5f else 9.0f) * boost else 0f
+        val bbStrength = if (targetEnabled) computeBassBoostStrength(boost).toInt() else 0
+
+        _telemetry.value = EngineTelemetry(
+            attachedSessions = attachedIds,
+            usingSessionZeroFallback = attachedIds.contains(0) && activeAppSessions.isEmpty(),
+            usingDynamicsProcessing = hasDp,
+            usingFallbackEqualizer = hasFallbackEq,
+            appliedInputGainDb = inputGain,
+            appliedPreEqBassDb = preBass,
+            appliedBassBoostStrength = bbStrength,
+            isActive = targetEnabled && bundles.isNotEmpty()
+        )
+    }
+
+    private inline fun <T> createWithPriority(factory: (Int) -> T): T {
+        return try {
+            factory(100)
+        } catch (_: Throwable) {
+            factory(0)
+        }
+    }
+}

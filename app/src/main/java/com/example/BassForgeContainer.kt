@@ -3,7 +3,9 @@ package com.example
 import android.content.Context
 import com.example.audio.AudioCompatibilityManager
 import com.example.audio.AudioRoutingManager
+import com.example.audio.AudioSessionReceiver
 import com.example.audio.AudioVisualizer
+import com.example.audio.BassEngine
 import com.example.audio.BluetoothManager
 import com.example.data.SettingsRepository
 import com.example.data.SpeakerProfileManager
@@ -51,8 +53,11 @@ class BassForgeContainer(context: Context) {
     // 3. Hardware, Routing, Compatibility, Bluetooth, Visualizer
     val audioRoutingManager = AudioRoutingManager(appContext)
     val bluetoothManager = BluetoothManager(appContext, audioRoutingManager)
-    val audioCompatibilityManager = AudioCompatibilityManager()
+    val bassEngine = BassEngine(appScope)
+    val audioCompatibilityManager = AudioCompatibilityManager(bassEngine)
     val audioVisualizer = AudioVisualizer(appContext)
+    private var appSessionReceiver: AudioSessionReceiver? = null
+    private var volumeReceiver: android.content.BroadcastReceiver? = null
 
     // 4. External Media Session Monitoring
     val mediaSessionManager = BassMediaSessionManager(appContext)
@@ -92,11 +97,29 @@ class BassForgeContainer(context: Context) {
         equalizerProcessor.notifyBassEngineActive(false)
         syncExternalEffectsIfNeeded()
 
+        appSessionReceiver?.unregister(appContext)
+        appSessionReceiver = null
+        volumeReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
+        volumeReceiver = null
+        calibrationToneGenerator.onAudioSessionOpened = null
+        calibrationToneGenerator.onAudioSessionClosed = null
+        calibrationToneGenerator.stop()
+
         audioVisualizer.stopExternalVisualizer()
         bluetoothManager.stop()
         mediaSessionManager.stopMonitoring()
         audioRoutingManager.stopMonitoring()
         com.example.service.BassForgeAudioService.stopForegroundService(appContext)
+    }
+
+    fun onAudioSessionOpened(sessionId: Int) {
+        audioCompatibilityManager.onSessionOpened(sessionId)
+        syncExternalEffectsIfNeeded()
+    }
+
+    fun onAudioSessionClosed(sessionId: Int) {
+        audioCompatibilityManager.onSessionClosed(sessionId)
+        syncExternalEffectsIfNeeded()
     }
 
     fun initializeEngines() {
@@ -108,6 +131,36 @@ class BassForgeContainer(context: Context) {
         audioCompatibilityManager.refreshCapabilities()
         equalizerProcessor.setHardwareBandCount(audioCompatibilityManager.report.value.equalizerBandCount)
         equalizerProcessor.notifyBassEngineActive(false)
+
+        if (appSessionReceiver == null) {
+            appSessionReceiver = AudioSessionReceiver(
+                onSessionOpened = { sessionId, _ -> onAudioSessionOpened(sessionId) },
+                onSessionClosed = { sessionId, _ -> onAudioSessionClosed(sessionId) }
+            ).also { it.register(appContext) }
+        }
+
+        if (volumeReceiver == null) {
+            volumeReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: android.content.Intent?) {
+                    volumeEnhancementEngine.refreshSystemVolume()
+                }
+            }.also { receiver ->
+                val filter = android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+                androidx.core.content.ContextCompat.registerReceiver(
+                    appContext,
+                    receiver,
+                    filter,
+                    androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+                )
+            }
+        }
+
+        calibrationToneGenerator.onAudioSessionOpened = { sessionId ->
+            onAudioSessionOpened(sessionId)
+        }
+        calibrationToneGenerator.onAudioSessionClosed = { sessionId ->
+            onAudioSessionClosed(sessionId)
+        }
 
         audioVisualizer.onTelemetrySample = { bassLoad, outputDb, active ->
             liveVisBassLoad = bassLoad
@@ -222,7 +275,9 @@ class BassForgeContainer(context: Context) {
             smartBassAdaptation = profile.smartBassAdaptation,
             smartVocalClarity = profile.smartVocalClarity,
             cinemaMode = profile.cinemaMode,
-            nightMode = profile.nightMode
+            nightMode = profile.nightMode,
+            centerHz = profile.selectedCenterHz,
+            groundShakerMode = profile.groundShakerMode
         )
         bassDspProcessor.setVolumeBoosterPercent(profile.volumeBoosterPercent)
         equalizerProcessor.applyProfileConfig(
@@ -246,7 +301,8 @@ class BassForgeContainer(context: Context) {
             bassState = bassDspProcessor.state.value,
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value,
-            protectionConfig = speakerProtectionEngine.config.value
+            protectionConfig = speakerProtectionEngine.config.value,
+            isBluetoothOutput = audioRoutingManager.activeDevice.value.isBluetooth
         )
         lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
         pushProtectionTelemetry()
@@ -337,6 +393,13 @@ class BassForgeContainer(context: Context) {
         scheduleExternalEffectsSync()
     }
 
+    fun setCenterHz(centerHz: Float) {
+        val clamped = centerHz.coerceIn(20f, 18000f)
+        bassDspProcessor.setCenterHz(clamped)
+        scheduleProfileUpdate { it.copy(selectedCenterHz = clamped) }
+        scheduleExternalEffectsSync()
+    }
+
     fun updateCustomBassParams(params: CustomBassParams) {
         bassDspProcessor.updateCustomParams(params)
         appScope.launch {
@@ -359,19 +422,22 @@ class BassForgeContainer(context: Context) {
         adaptation: Boolean? = null,
         vocalClarity: Boolean? = null,
         cinema: Boolean? = null,
-        night: Boolean? = null
+        night: Boolean? = null,
+        groundShaker: Boolean? = null
     ) {
         adaptation?.let { bassDspProcessor.setSmartBassAdaptation(it) }
         vocalClarity?.let { bassDspProcessor.setSmartVocalClarity(it) }
         cinema?.let { bassDspProcessor.setCinemaMode(it) }
         night?.let { bassDspProcessor.setNightMode(it) }
+        groundShaker?.let { bassDspProcessor.setGroundShakerMode(it) }
         appScope.launch {
             speakerProfileManager.saveCurrentProfileUpdate { current ->
                 current.copy(
                     smartBassAdaptation = adaptation ?: current.smartBassAdaptation,
                     smartVocalClarity = vocalClarity ?: current.smartVocalClarity,
                     cinemaMode = cinema ?: current.cinemaMode,
-                    nightMode = night ?: current.nightMode
+                    nightMode = night ?: current.nightMode,
+                    groundShakerMode = groundShaker ?: current.groundShakerMode
                 )
             }
         }

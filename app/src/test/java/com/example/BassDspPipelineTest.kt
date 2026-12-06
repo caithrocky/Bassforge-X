@@ -4,6 +4,7 @@ import com.example.domain.model.BassProfile
 import com.example.domain.model.EqBandMode
 import com.example.domain.model.EqPreset
 import com.example.domain.model.ProtectionConfig
+import com.example.domain.model.ProtectionTelemetry
 import com.example.dsp.BassDSPProcessor
 import com.example.dsp.EqualizerProcessor
 import com.example.dsp.SpeakerProtectionEngine
@@ -212,6 +213,154 @@ class BassDspPipelineTest {
         assertEquals(0f, protection.telemetry.value.gainReductionDb, 0.001f)
         assertEquals(0f, protection.telemetry.value.bassEnergyLoad, 0.001f)
         assertFalse(protection.telemetry.value.isLimiting)
+    }
+
+    @Test
+    fun `bassEngine headroom preEq limiter and bassBoost formulas match spec exactly`() {
+        val boost01 = 0.8f
+        val centerHz = 70f
+
+        val inputGain = com.example.audio.BassEngine.computeInputGainDb(boost01)
+        assertEquals(-(9f * boost01 * 0.6f), inputGain, 0.001f)
+
+        val bands = com.example.audio.BassEngine.computePreEqBands(boost01, centerHz)
+        assertEquals(4, bands.size)
+        assertEquals(70f, bands[0].cutoffHz, 0.01f)
+        assertEquals(9f * boost01, bands[0].gainDb, 0.01f)
+        assertEquals(70f * 2.2f, bands[1].cutoffHz, 0.01f)
+        assertEquals(4.5f * boost01, bands[1].gainDb, 0.01f)
+        assertEquals(350f, bands[2].cutoffHz, 0.01f)
+        assertEquals(-1.5f * boost01, bands[2].gainDb, 0.01f)
+        assertEquals(20000f, bands[3].cutoffHz, 0.01f)
+        assertEquals(0f, bands[3].gainDb, 0.01f)
+
+        val bbMax = com.example.audio.BassEngine.computeBassBoostStrength(1.0f)
+        assertEquals(600.toShort(), bbMax)
+        val bbMid = com.example.audio.BassEngine.computeBassBoostStrength(0.5f)
+        assertEquals(300.toShort(), bbMid)
+    }
+
+    @Test
+    fun `bassEngine fallback Equalizer maps by frequency range without hardcoded band indexes`() {
+        val bassGain = com.example.audio.BassEngine.computeFallbackBandGainDb(
+            bandMinHz = 30f,
+            bandMaxHz = 120f,
+            boost01 = 1.0f,
+            centerHz = 70f
+        )
+        val vocalClearGain = com.example.audio.BassEngine.computeFallbackBandGainDb(
+            bandMinHz = 300f,
+            bandMaxHz = 450f,
+            boost01 = 1.0f,
+            centerHz = 70f
+        )
+        assertTrue("Low band covering 70 Hz must receive positive boost ($bassGain)", bassGain > 6.0f)
+        assertTrue("350 Hz vocal band must receive negative mud clearance ($vocalClearGain)", vocalClearGain < -0.5f)
+        assertEquals(9, com.example.domain.model.BassFrequencyBand.entries.size)
+    }
+
+    @Test
+    fun `bassEngine headroom caps combined boost and extra volume safely for Bluetooth A2DP`() {
+        val highGain = com.example.audio.BassEngine.computeInputGainDb(boost01 = 1.0f, extraVolumeGainDb = 10.5f)
+        val noBassHighVol = com.example.audio.BassEngine.computeInputGainDb(boost01 = 0f, extraVolumeGainDb = 10.5f)
+        assertTrue("High boost + high volume inputGain ($highGain dB) must stay safely capped <= 3.8 dB", highGain <= 3.8f)
+        assertTrue("No-bass high volume inputGain ($noBassHighVol dB) must stay safely capped <= 3.8 dB", noBassHighVol <= 3.8f)
+    }
+
+    @Test
+    fun `speakerExcursionPhysics reacts to live bass vocals volume and before-after tune`() {
+        val activeFrame = com.example.domain.model.VisualizerFrame(
+            bassLevel = 0.65f,
+            midLevel = 0.45f,
+            trebleLevel = 0.25f,
+            outputLevelDb = -5f,
+            isSignalActive = true,
+            source = com.example.domain.model.VisualizerSource.SYSTEM_VISUALIZER
+        )
+        val lowVol = com.example.domain.model.VolumeEngineState(
+            systemVolumeCurrent = 4,
+            systemVolumeMax = 15,
+            enhancedGainDb = 0f,
+            volumeBoosterPercent = 40
+        )
+        val highVol = com.example.domain.model.VolumeEngineState(
+            systemVolumeCurrent = 15,
+            systemVolumeMax = 15,
+            enhancedGainDb = 16f,
+            volumeBoosterPercent = 180
+        )
+        val bassOn = com.example.domain.model.BassEngineState(isEnabled = true, intensityPercent = 85)
+        val bassOff = com.example.domain.model.BassEngineState(isEnabled = false, intensityPercent = 85)
+
+        val snapLow = com.example.ui.screens.SpeakerExcursionPhysics.compute(
+            bassState = bassOn,
+            volumeState = lowVol,
+            protectionTelemetry = ProtectionTelemetry(),
+            visualizerFrame = activeFrame,
+            calibrationState = com.example.dsp.CalibrationState()
+        )
+        val snapHigh = com.example.ui.screens.SpeakerExcursionPhysics.compute(
+            bassState = bassOn,
+            volumeState = highVol,
+            protectionTelemetry = ProtectionTelemetry(),
+            visualizerFrame = activeFrame,
+            calibrationState = com.example.dsp.CalibrationState()
+        )
+        val snapOff = com.example.ui.screens.SpeakerExcursionPhysics.compute(
+            bassState = bassOff,
+            volumeState = highVol,
+            protectionTelemetry = ProtectionTelemetry(),
+            visualizerFrame = activeFrame,
+            calibrationState = com.example.dsp.CalibrationState()
+        )
+        val snapIdle = com.example.ui.screens.SpeakerExcursionPhysics.compute(
+            bassState = bassOn,
+            volumeState = highVol,
+            protectionTelemetry = ProtectionTelemetry(),
+            visualizerFrame = com.example.domain.model.VisualizerFrame(),
+            calibrationState = com.example.dsp.CalibrationState()
+        )
+
+        assertTrue("After Bass Tune must exceed Before Tune", snapHigh.afterWooferMm > snapHigh.beforeWooferMm)
+        assertTrue("Vocal driver must move with live vocals", snapHigh.afterVocalMm > 0f)
+        assertTrue("Higher volume must increase speaker excursion", snapHigh.afterWooferMm > snapLow.afterWooferMm)
+        assertEquals("Bypassed mode must leave Before == After", snapOff.beforeWooferMm, snapOff.afterWooferMm, 0.001f)
+        assertEquals("Idle signal must rest at 0.0 mm", 0f, snapIdle.afterWooferMm, 0.001f)
+    }
+
+    @Test
+    fun `groundShakerMode delivers deeper sub-bass anchor and stronger 350Hz vocal clearance smoothly`() {
+        val boost01 = 1.0f
+        val stdBands = com.example.audio.BassEngine.computePreEqBands(boost01, 100f, groundShakerMode = false)
+        val gsBands = com.example.audio.BassEngine.computePreEqBands(boost01, 100f, groundShakerMode = true)
+
+        assertTrue("Ground Shaker sub anchor (${gsBands[0].cutoffHz} Hz) must sit deep <= 48 Hz", gsBands[0].cutoffHz <= 48f)
+        assertTrue("Ground Shaker main sub gain (${gsBands[0].gainDb} dB) must exceed standard (${stdBands[0].gainDb} dB)", gsBands[0].gainDb > stdBands[0].gainDb)
+        assertTrue("Ground Shaker 350Hz vocal clearance (${gsBands[2].gainDb} dB) must be deeper than standard (${stdBands[2].gainDb} dB)", gsBands[2].gainDb < stdBands[2].gainDb)
+
+        val gsInputGain = com.example.audio.BassEngine.computeInputGainDb(boost01, groundShakerMode = true)
+        assertTrue("Ground Shaker input headroom ($gsInputGain dB) must stay negative to prevent Bluetooth clipping", gsInputGain < -6.0f)
+
+        val protection = SpeakerProtectionEngine().apply { configureSampleRate(48000) }
+        val bass = BassDSPProcessor(protection).apply {
+            configureSampleRate(48000)
+            setSafeHighPassHz(28f, maxSafeGainDb = 22.5f)
+            setProfile(BassProfile.DEEP_BASS)
+            setIntensityPercent(85)
+        }
+        val frames = 4096
+        val dry = DoubleArray(frames) { i -> 0.16 * sin(2.0 * PI * 48.0 * i / 48000.0) }
+        val stdBuf = dry.copyOf()
+        bass.processStereoBuffer(stdBuf, stdBuf.copyOf(), frames)
+        val stdRms = rms(stdBuf, frames)
+
+        bass.resetFilterStates()
+        bass.setGroundShakerMode(true)
+        val gsBuf = dry.copyOf()
+        bass.processStereoBuffer(gsBuf, gsBuf.copyOf(), frames)
+        val gsRms = rms(gsBuf, frames)
+
+        assertTrue("Ground Shaker 48Hz sub-bass output ($gsRms) must exceed standard mode ($stdRms)", gsRms > stdRms * 1.08)
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {

@@ -40,6 +40,8 @@ data class SpeakerProfileEntity(
     val smartVocalClarity: Boolean,
     val cinemaMode: Boolean,
     val nightMode: Boolean,
+    val groundShakerMode: Boolean = false,
+    val selectedCenterHz: Float = 70f,
     val safeHighPassHz: Float,
     val lastUsedTimestamp: Long
 )
@@ -64,7 +66,7 @@ interface SpeakerProfileDao {
 
 @Database(
     entities = [SpeakerProfileEntity::class],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class BassForgeDatabase : RoomDatabase() {
@@ -107,6 +109,18 @@ abstract class BassForgeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE speaker_profiles ADD COLUMN selectedCenterHz REAL NOT NULL DEFAULT 70.0")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE speaker_profiles ADD COLUMN groundShakerMode INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): BassForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -114,7 +128,7 @@ abstract class BassForgeDatabase : RoomDatabase() {
                     BassForgeDatabase::class.java,
                     "bassforge_x.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

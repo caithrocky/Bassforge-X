@@ -2,10 +2,13 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.BassForgeDatabase
 import com.example.domain.model.AudioDeviceSnapshot
@@ -31,6 +34,7 @@ class BassForgeIntegrationTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("BASSFORGE X").assertIsDisplayed()
         composeTestRule.onNodeWithTag("main_bass_power_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_ground_shaker_chip").performScrollTo().assertIsDisplayed()
 
         // Navigate to Equalizer and verify OFF default
         composeTestRule.onNodeWithTag("nav_equalizer").performClick()
@@ -42,6 +46,17 @@ class BassForgeIntegrationTest {
         composeTestRule.onNodeWithTag("nav_bass_engine").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("DEEP BASS ENGINE").assertIsDisplayed()
+
+        // Navigate to Speaker excursion monitor
+        composeTestRule.onNodeWithTag("nav_speaker").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("speaker_screen_title").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("speaker_mode_compare").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("speaker_mode_after").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("speaker_mode_before").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("speaker_ground_shaker_toggle").performScrollTo().assertIsDisplayed()
 
         // Navigate to Devices (regression check for unique LazyColumn keys)
         composeTestRule.onNodeWithTag("nav_devices").performClick()
@@ -149,5 +164,49 @@ class BassForgeIntegrationTest {
         container.onAppClosed()
         org.junit.Assert.assertFalse(container.isAppOpened)
         org.junit.Assert.assertFalse(container.bassDspProcessor.state.value.isEnabled)
+    }
+
+    @Test
+    fun `audioSessionReceiver tracks EXTRA_AUDIO_SESSION open and close and rejects invalid sessions`() {
+        val opened = mutableListOf<Int>()
+        val closed = mutableListOf<Int>()
+        val receiver = com.example.audio.AudioSessionReceiver(
+            onSessionOpened = { sid, _ -> opened.add(sid) },
+            onSessionClosed = { sid, _ -> closed.add(sid) }
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        receiver.onReceive(
+            context,
+            android.content.Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, 4242)
+        )
+        receiver.onReceive(
+            context,
+            android.content.Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, 0)
+        )
+        receiver.onReceive(
+            context,
+            android.content.Intent(android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, 4242)
+        )
+
+        assertEquals(listOf(4242), opened)
+        assertEquals(listOf(4242), closed)
+    }
+
+    @Test
+    fun `navigating to test tone screen shows 20-200 Hz sweep and frequency chips`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_open_test_tone_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("TEST TONE & SWEEP LAB").assertIsDisplayed()
+        composeTestRule.onNodeWithText("20–200 HZ SINE SWEEP").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("test_tone_sweep_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("freq_chip_40").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("freq_chip_4000").performScrollTo().assertIsDisplayed()
     }
 }

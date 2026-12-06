@@ -30,20 +30,27 @@ data class CalibrationState(
  */
 class BassCalibrationToneGenerator(
     private val protectionEngine: SpeakerProtectionEngine,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    var onAudioSessionOpened: ((Int) -> Unit)? = null,
+    var onAudioSessionClosed: ((Int) -> Unit)? = null
 ) {
     private val _state = MutableStateFlow(CalibrationState())
     val state: StateFlow<CalibrationState> = _state.asStateFlow()
 
     private var toneJob: Job? = null
 
-    fun playTestTone(freqHz: Float, durationMs: Int = 2600) {
+    fun playTestTone(freqHz: Float, durationMs: Int = 3500) {
         stop()
         toneJob = scope.launch(Dispatchers.Default) {
             val sampleRate = 48000
             val totalFrames = (sampleRate * (durationMs / 1000.0)).toInt()
             val bufFrames = 1024
             val track = createAudioTrack(sampleRate, bufFrames) ?: return@launch
+            protectionEngine.resetState()
+            val sessionId = track.audioSessionId
+            if (sessionId > 0) {
+                onAudioSessionOpened?.invoke(sessionId)
+            }
 
             _state.value = CalibrationState(isPlayingTone = true, activeFreqHz = freqHz, isSweeping = false)
             val left = DoubleArray(bufFrames)
@@ -81,20 +88,29 @@ class BassCalibrationToneGenerator(
                     framesWritten += count
                 }
             } finally {
+                if (sessionId > 0) {
+                    onAudioSessionClosed?.invoke(sessionId)
+                }
                 runCatching { track.stop() }
                 runCatching { track.release() }
+                protectionEngine.resetState()
                 _state.value = CalibrationState()
             }
         }
     }
 
-    fun playLogSweep(startHz: Float = 28f, endHz: Float = 130f, durationMs: Int = 5500) {
+    fun playLogSweep(startHz: Float = 20f, endHz: Float = 200f, durationMs: Int = 7000) {
         stop()
         toneJob = scope.launch(Dispatchers.Default) {
             val sampleRate = 48000
             val totalFrames = (sampleRate * (durationMs / 1000.0)).toInt()
             val bufFrames = 1024
             val track = createAudioTrack(sampleRate, bufFrames) ?: return@launch
+            protectionEngine.resetState()
+            val sessionId = track.audioSessionId
+            if (sessionId > 0) {
+                onAudioSessionOpened?.invoke(sessionId)
+            }
 
             val left = DoubleArray(bufFrames)
             val right = DoubleArray(bufFrames)
@@ -140,8 +156,12 @@ class BassCalibrationToneGenerator(
                     )
                 }
             } finally {
+                if (sessionId > 0) {
+                    onAudioSessionClosed?.invoke(sessionId)
+                }
                 runCatching { track.stop() }
                 runCatching { track.release() }
+                protectionEngine.resetState()
                 _state.value = CalibrationState()
             }
         }
@@ -150,6 +170,7 @@ class BassCalibrationToneGenerator(
     fun stop() {
         toneJob?.cancel()
         toneJob = null
+        protectionEngine.resetState()
         _state.value = CalibrationState()
     }
 

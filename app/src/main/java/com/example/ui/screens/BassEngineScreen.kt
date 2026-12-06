@@ -60,6 +60,7 @@ import com.example.domain.model.ProtectionTelemetry
 import com.example.domain.model.VolumeEngineState
 import com.example.dsp.CalibrationState
 import com.example.ui.components.BassForgePanel
+import com.example.ui.components.BassFrequencyChipStrip
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.components.FrequencyResponseGraph
@@ -92,12 +93,15 @@ fun BassEngineScreen(
     onUpdateCustomParams: (CustomBassParams) -> Unit,
     onSafeHighPassChange: (Float) -> Unit,
     onSmartModesChange: (adaptation: Boolean?, vocal: Boolean?, cinema: Boolean?, night: Boolean?) -> Unit,
+    onGroundShakerModeChange: (Boolean) -> Unit = {},
     onUpdateProtectionConfig: (ProtectionConfig) -> Unit,
     onDynamicLoudnessChange: (Boolean) -> Unit,
     onAutoLevelChange: (Boolean) -> Unit,
     onPlayTone: (Float) -> Unit,
     onPlaySweep: () -> Unit,
-    onStopTone: () -> Unit
+    onStopTone: () -> Unit,
+    onSelectCenterHz: (Float) -> Unit = {},
+    onOpenTestToneLab: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -221,7 +225,29 @@ fun BassEngineScreen(
             }
         }
 
-        // 2. All 8 Selectable Bass Profiles
+        // 2. Target Center Frequency Chips (40 Hz .. 4000 Hz)
+        item {
+            BassForgePanel {
+                ConsoleSectionHeader(
+                    title = "TARGET FREQUENCY BAND (CENTER HZ)",
+                    icon = Icons.Rounded.Tune,
+                    iconTint = CyanAccent,
+                    trailing = {
+                        ConsoleStatusPill(
+                            text = "${bassState.centerHz.toInt()} Hz",
+                            color = CyanAccent
+                        )
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                BassFrequencyChipStrip(
+                    selectedCenterHz = bassState.centerHz,
+                    onSelectCenterHz = onSelectCenterHz
+                )
+            }
+        }
+
+        // 3. All 8 Selectable Bass Profiles
         item {
             BassForgePanel {
                 ConsoleSectionHeader(
@@ -374,9 +400,27 @@ fun BassEngineScreen(
                     onSmartModesChange(null, null, null, it)
                 }
                 HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
-                SettingToggleRow("Dynamic Loudness", "Fletcher-Munson low-volume contour", volumeState.dynamicLoudnessEnabled, onDynamicLoudnessChange)
+                SettingToggleRow(
+                    title = "Ground Shaker Mode",
+                    subtitle = "Ultra-deep 48 Hz soft sub-bass foundation with cushioned Bluetooth sustain & extra 350 Hz vocal clarity",
+                    checked = bassState.groundShakerMode,
+                    onCheckedChange = onGroundShakerModeChange,
+                    modifier = Modifier.testTag("bass_ground_shaker_switch")
+                )
                 HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
-                SettingToggleRow("Auto Level Balancing", "Gentle RMS normalization across tracks", volumeState.autoLevelBalanceEnabled, onAutoLevelChange)
+                SettingToggleRow(
+                    title = "Dynamic Loudness",
+                    subtitle = "Fletcher-Munson low-volume contour",
+                    checked = volumeState.dynamicLoudnessEnabled,
+                    onCheckedChange = onDynamicLoudnessChange
+                )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                SettingToggleRow(
+                    title = "Auto Level Balancing",
+                    subtitle = "Gentle RMS normalization across tracks",
+                    checked = volumeState.autoLevelBalanceEnabled,
+                    onCheckedChange = onAutoLevelChange
+                )
             }
         }
 
@@ -446,7 +490,7 @@ fun BassEngineScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Stop (${calibrationState.activeFreqHz.roundToInt()} Hz)")
                         } else {
-                            Text("Run 28–130Hz Sweep")
+                            Text("Run 20–200Hz Sweep")
                         }
                     }
 
@@ -463,6 +507,17 @@ fun BassEngineScreen(
                             Text("Set ${calibrationState.activeFreqHz.roundToInt()}Hz Floor", color = CyanAccent)
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenTestToneLab,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Open Dedicated 20–200 Hz Test Tone Lab", color = CyanAccent)
                 }
             }
         }
@@ -543,6 +598,7 @@ fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -567,7 +623,8 @@ fun SettingToggleRow(
                 uncheckedThumbColor = TextSecondary,
                 uncheckedTrackColor = ConsoleRecess,
                 uncheckedBorderColor = SilverBorder
-            )
+            ),
+            modifier = modifier
         )
     }
 }

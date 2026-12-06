@@ -38,6 +38,8 @@ data class SpeakerProfile(
     val smartVocalClarity: Boolean = true,
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
+    val groundShakerMode: Boolean = false,
+    val selectedCenterHz: Float = 70f,
     val safeHighPassHz: Float = deviceType.recommendedHighPassHz,
     val lastUsedTimestamp: Long = System.currentTimeMillis()
 )

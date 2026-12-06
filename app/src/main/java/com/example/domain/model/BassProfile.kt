@@ -119,6 +119,27 @@ enum class BassProfile(
     )
 }
 
+enum class BassFrequencyBand(
+    val label: String,
+    val centerHz: Float
+) {
+    SUB_DEEP_BASS("Sub-Deep Bass", 40f),
+    DEEP_BASS("Deep Bass", 70f),
+    LOW_BASS("Low Bass", 100f),
+    MID_BASS("Mid Bass", 150f),
+    UPPER_BASS("Upper Bass", 220f),
+    LOW_MID("Low-Mid", 300f),
+    MID_RANGE("Mid Range", 500f),
+    UPPER_MID("Upper Mid", 1000f),
+    HIGH("High", 4000f);
+
+    companion object {
+        fun closestTo(hz: Float): BassFrequencyBand {
+            return entries.minByOrNull { kotlin.math.abs(it.centerHz - hz) } ?: DEEP_BASS
+        }
+    }
+}
+
 data class CustomBassParams(
     val shelfFreqHz: Float = 88f,
     val shelfGainDb: Float = 15.0f,
@@ -133,11 +154,13 @@ data class BassEngineState(
     val isEnabled: Boolean = true,
     val activeProfile: BassProfile = BassProfile.DEEP_BASS,
     val intensityPercent: Int = 75,
+    val centerHz: Float = BassFrequencyBand.DEEP_BASS.centerHz,
     val customParams: CustomBassParams = CustomBassParams(),
     val smartBassAdaptation: Boolean = true,
     val smartVocalClarity: Boolean = true,
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
+    val groundShakerMode: Boolean = false,
     val safeHighPassHz: Float = 34f,
     val dynamicBassScale: Float = 1.0f
 )

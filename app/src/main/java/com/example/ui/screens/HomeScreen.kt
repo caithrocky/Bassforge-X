@@ -85,6 +85,7 @@ import com.example.domain.model.ProtectionTelemetry
 import com.example.domain.model.VisualizerFrame
 import com.example.domain.model.VolumeEngineState
 import com.example.ui.components.BassForgePanel
+import com.example.ui.components.BassFrequencyChipStrip
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.components.ProtectionTelemetryCard
@@ -130,12 +131,15 @@ fun HomeScreen(
     onToggleVocalClarity: (Boolean) -> Unit,
     onToggleNightMode: (Boolean) -> Unit,
     onToggleCinemaMode: (Boolean) -> Unit,
+    onToggleGroundShaker: (Boolean) -> Unit = {},
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onMediaPrev: () -> Unit,
     onNavigateToBassEngine: () -> Unit,
     onNavigateToDevices: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onSelectCenterHz: (Float) -> Unit = {},
+    onNavigateToTestTone: () -> Unit = {}
 ) {
     var micGranted by remember { mutableStateOf(hasRecordAudioPermission) }
     LaunchedEffect(hasRecordAudioPermission) {
@@ -156,6 +160,7 @@ fun HomeScreen(
         bassState.intensityPercent,
         bassState.customParams,
         bassState.nightMode,
+        bassState.groundShakerMode,
         volumeState.volumeBoosterPercent
     ) {
         if (!bassState.isEnabled) {
@@ -166,9 +171,10 @@ fun HomeScreen(
             } else {
                 bassState.activeProfile.maxShelfGainDb
             }
+            val groundShakerBonus = if (bassState.groundShakerMode) 3.4f else 0f
             val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.5f
             val nightScale = if (bassState.nightMode) 0.65f else 1f
-            ((rawShelf + boostExtra) * (bassState.intensityPercent / 100f) * nightScale)
+            ((rawShelf + groundShakerBonus + boostExtra) * (bassState.intensityPercent / 100f) * nightScale)
         }
     }
 
@@ -506,7 +512,48 @@ fun HomeScreen(
                         onClick = { onToggleNightMode(!bassState.nightMode) },
                         modifier = Modifier.weight(1f)
                     )
+                    QuickModeChip(
+                        label = "Ground Shaker",
+                        selected = bassState.groundShakerMode,
+                        onClick = { onToggleGroundShaker(!bassState.groundShakerMode) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_ground_shaker_chip")
+                    )
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "CENTER BAND • ${bassState.centerHz.toInt()} HZ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanAccent
+                    )
+                    Surface(
+                        onClick = onNavigateToTestTone,
+                        shape = RoundedCornerShape(8.dp),
+                        color = ConsoleRecess,
+                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("home_open_test_tone_button")
+                    ) {
+                        Text(
+                            text = "20–200 Hz Test Tone >",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                BassFrequencyChipStrip(
+                    selectedCenterHz = bassState.centerHz,
+                    onSelectCenterHz = onSelectCenterHz
+                )
             }
         }
 

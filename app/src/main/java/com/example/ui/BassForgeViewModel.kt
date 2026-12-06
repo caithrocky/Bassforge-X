@@ -32,6 +32,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     val connectedDevices = container.audioRoutingManager.connectedDevices
     val activeDevice = container.audioRoutingManager.activeDevice
     val compatibilityReport = container.audioCompatibilityManager.report
+    val bassEngineTelemetry = container.bassEngine.telemetry
     val visualizerFrame = container.audioVisualizer.frame
     val externalMediaState = container.mediaSessionManager.state
     val activeSpeakerProfile = container.speakerProfileManager.activeProfile
@@ -61,6 +62,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectBassProfile(profile: BassProfile) = container.selectBassProfile(profile)
     fun setBassIntensity(percent: Int) = container.setBassIntensity(percent)
+    fun setCenterHz(centerHz: Float) = container.setCenterHz(centerHz)
     fun updateCustomBass(params: CustomBassParams) = container.updateCustomBassParams(params)
     fun setSafeHighPassHz(hz: Float) = container.setSafeHighPassCutoff(hz)
 
@@ -68,6 +70,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setSmartVocalClarity(enabled: Boolean) = container.setSmartModes(vocalClarity = enabled)
     fun setCinemaMode(enabled: Boolean) = container.setSmartModes(cinema = enabled)
     fun setNightMode(enabled: Boolean) = container.setSmartModes(night = enabled)
+    fun setGroundShakerMode(enabled: Boolean) = container.setSmartModes(groundShaker = enabled)
 
     // --- Equalizer ---
     fun setEqEnabled(enabled: Boolean) = container.setEqEnabled(enabled)
@@ -85,9 +88,10 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateProtectionConfig(config: ProtectionConfig) = container.updateProtectionConfig(config)
     fun resetProtectionCounters() = container.speakerProtectionEngine.resetCounters()
 
-    // --- Calibration ---
+    // --- Calibration / Test Tone ---
     fun playCalibrationTone(freqHz: Float) = container.calibrationToneGenerator.playTestTone(freqHz)
-    fun playCalibrationSweep() = container.calibrationToneGenerator.playLogSweep()
+    fun playCalibrationSweep(startHz: Float = 20f, endHz: Float = 200f) =
+        container.calibrationToneGenerator.playLogSweep(startHz = startHz, endHz = endHz)
     fun stopCalibrationTone() = container.calibrationToneGenerator.stop()
 
     // --- Frequency Response Eval ---
