@@ -363,6 +363,25 @@ class BassDspPipelineTest {
         assertTrue("Ground Shaker 48Hz sub-bass output ($gsRms) must exceed standard mode ($stdRms)", gsRms > stdRms * 1.08)
     }
 
+    @Test
+    fun `bassEngine never attaches DynamicsProcessing to global session 0`() {
+        val engine = com.example.audio.BassEngine()
+        engine.updateConfiguration(
+            enabled = true,
+            boost01 = 0.8f,
+            centerHz = 70f,
+            immediate = true
+        )
+        val telemetry = engine.telemetry.value
+        assertFalse(
+            "DynamicsProcessing must never attach to global session 0 to avoid muting AudioFlinger output",
+            telemetry.usingDynamicsProcessing
+        )
+        engine.disableAndReleaseAll()
+        assertFalse(engine.telemetry.value.isActive)
+        assertTrue(engine.telemetry.value.attachedSessions.isEmpty())
+    }
+
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
         return DoubleArray(frames) { i -> amp * sin(2.0 * PI * 60.0 * i / 48000.0) }
     }

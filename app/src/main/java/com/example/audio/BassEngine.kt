@@ -90,6 +90,7 @@ class BassEngine(
     private var targetGroundShakerMode = false
     private var targetProtectionEnabled = true
     private var targetLimiterThresholdDb = DEFAULT_LIMITER_THRESHOLD_DB
+    private var targetCompatibilityMode = false
     private var targetUserEqEnabled = false
     private var targetUserEqFreqsHz = FloatArray(0)
     private var targetUserEqGainsDb = FloatArray(0)
@@ -229,13 +230,17 @@ class BassEngine(
             if (targetEnabled && !bundles.containsKey(sessionId)) {
                 val hadBundles = bundles.isNotEmpty()
                 attachBundleLocked(sessionId)
-                if (!hadBundles) {
+                if (bundles.isEmpty() && activeAppSessions.isNotEmpty()) {
+                    // Ensure audio effects remain active via session 0 fallback if session attach failed
+                    attachBundleLocked(0)
+                }
+                if (!hadBundles && bundles.isNotEmpty()) {
                     // Fade in cleanly from 0 when starting a fresh session
                     currentBoost01 = 0f
                     currentExtraGainDb = 0f
                     applyParametersLocked(0f, currentCenterHz, 0f, currentLimiterThresholdDb)
                     startInterpolatorIfNeededLocked()
-                } else {
+                } else if (bundles.isNotEmpty()) {
                     applyParametersLocked(currentBoost01, currentCenterHz, currentExtraGainDb, currentLimiterThresholdDb)
                 }
             }
@@ -275,7 +280,8 @@ class BassEngine(
         userEqGainsDb: FloatArray = FloatArray(0),
         immediate: Boolean = false,
         isBluetoothOutput: Boolean = false,
-        groundShakerMode: Boolean = false
+        groundShakerMode: Boolean = false,
+        compatibilityEqualizerMode: Boolean = false
     ) {
         if (!enabled) {
             disableAndReleaseAll()
@@ -293,7 +299,11 @@ class BassEngine(
             .coerceIn(-6.0f, -0.5f)
 
         synchronized(lock) {
-            val wasInactive = !targetEnabled || bundles.isEmpty()
+            val modeChanged = targetCompatibilityMode != compatibilityEqualizerMode
+            val wasInactive = !targetEnabled || bundles.isEmpty() || modeChanged
+            if (modeChanged && bundles.isNotEmpty()) {
+                bundles.keys.toList().forEach { releaseSessionLocked(it) }
+            }
             targetEnabled = true
             targetBoost01 = clampedBoost
             targetCenterHz = clampedCenter
@@ -302,6 +312,7 @@ class BassEngine(
             targetGroundShakerMode = groundShakerMode
             targetProtectionEnabled = protectionEnabled
             targetLimiterThresholdDb = effectiveThreshold
+            targetCompatibilityMode = compatibilityEqualizerMode
             targetUserEqEnabled = userEqEnabled
             targetUserEqFreqsHz = userEqFreqsHz
             targetUserEqGainsDb = userEqGainsDb
@@ -424,21 +435,18 @@ class BassEngine(
     private fun attachBundleLocked(sessionId: Int) {
         val bundle = SessionFxBundle(sessionId)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            bundle.dynamics = runCatching {
-                val cfg = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
-                    2,
-                    true,
-                    4,
-                    false,
-                    0,
-                    false,
-                    0,
-                    true
-                ).build()
-                createWithPriority { pri -> DynamicsProcessing(pri, sessionId, cfg) }
-            }.getOrNull()
+        // CRITICAL: Never attach DynamicsProcessing to Global Mix sessionId == 0.
+        // Attaching DynamicsProcessing to session 0 is deprecated in AOSP and stalls/mutes
+        // AudioFlinger output on many Android 11-15 OEM HALs (Unisoc, MediaTek, Samsung, Pixel).
+        // Use DynamicsProcessing only on explicit player sessions (sessionId > 0) when not in
+        // compatibility mode; use the universal Equalizer + BassBoost chain on session 0.
+        val allowDynamics = sessionId > 0 &&
+            !targetCompatibilityMode &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            isDynamicsEffectAvailableInHal()
+
+        if (allowDynamics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bundle.dynamics = createValidatedDynamicsProcessing(sessionId)
         }
 
         bundle.bassBoost = runCatching {
@@ -454,6 +462,81 @@ class BassEngine(
         if (bundle.dynamics != null || bundle.bassBoost != null || bundle.fallbackEqualizer != null) {
             bundles[sessionId] = bundle
         }
+    }
+
+    private fun isDynamicsEffectAvailableInHal(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return runCatching {
+            val effects = AudioEffect.queryEffects() ?: return@runCatching false
+            effects.any { it.type == AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING }
+        }.getOrDefault(false)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
+    private fun createValidatedDynamicsProcessing(sessionId: Int): DynamicsProcessing? {
+        val initialBands = computePreEqBands(0f, targetCenterHz, targetGroundShakerMode)
+        val initialRelease = if (targetGroundShakerMode) GROUND_SHAKER_RELEASE_MS else LIMITER_RELEASE_MS
+
+        val variants = intArrayOf(
+            DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION
+        )
+
+        for (variant in variants) {
+            var candidate: DynamicsProcessing? = null
+            val ok = runCatching {
+                val preEq = DynamicsProcessing.Eq(true, true, 4).apply {
+                    for (idx in 0 until 4) {
+                        setBand(idx, DynamicsProcessing.EqBand(true, initialBands[idx].cutoffHz, initialBands[idx].gainDb))
+                    }
+                }
+                val limiter = DynamicsProcessing.Limiter(
+                    true,
+                    targetProtectionEnabled,
+                    0,
+                    LIMITER_ATTACK_MS,
+                    initialRelease,
+                    LIMITER_RATIO,
+                    targetLimiterThresholdDb,
+                    0f
+                )
+                val cfg = DynamicsProcessing.Config.Builder(
+                    variant,
+                    2,
+                    true,
+                    4,
+                    false,
+                    0,
+                    false,
+                    0,
+                    true
+                )
+                    .setInputGainAllChannelsTo(0f)
+                    .setPreEqAllChannelsTo(preEq)
+                    .setLimiterAllChannelsTo(limiter)
+                    .build()
+
+                val dp = createWithPriority { pri -> DynamicsProcessing(pri, sessionId, cfg) }
+                candidate = dp
+                // Write all parameters before enabling so the HAL never processes uninitialized bands
+                dp.setInputGainAllChannelsTo(0f)
+                dp.setPreEqAllChannelsTo(preEq)
+                dp.setLimiterAllChannelsTo(limiter)
+                dp.enabled = true
+                // Verify HAL actually accepted and enabled the effect
+                dp.enabled && dp.hasControl()
+            }.getOrDefault(false)
+
+            if (ok && candidate != null) {
+                return candidate
+            } else {
+                candidate?.let { dp ->
+                    runCatching { dp.enabled = false }
+                    runCatching { dp.release() }
+                }
+            }
+        }
+        return null
     }
 
     private fun applyParametersLocked(
@@ -476,11 +559,6 @@ class BassEngine(
             val dp = bundle.dynamics
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
                 val dpOk = runCatching {
-                    if (!bundle.lastDpEnabled) {
-                        dp.enabled = true
-                        bundle.lastDpEnabled = true
-                    }
-
                     if (bundle.lastInputGainDb.isNaN() || abs(inputGainDb - bundle.lastInputGainDb) >= 0.05f) {
                         dp.setInputGainAllChannelsTo(inputGainDb)
                         bundle.lastInputGainDb = inputGainDb
@@ -522,10 +600,16 @@ class BassEngine(
                         bundle.lastLimiterThresholdDb = limiterThresholdDb
                         lastLimiterGroundShaker = gsMode
                     }
-                    true
+
+                    if (!bundle.lastDpEnabled) {
+                        dp.enabled = true
+                        bundle.lastDpEnabled = dp.enabled
+                    }
+                    dp.enabled
                 }.getOrDefault(false)
 
                 if (!dpOk && bundle.fallbackEqualizer == null) {
+                    runCatching { dp.enabled = false }
                     runCatching { dp.release() }
                     bundle.dynamics = null
                     bundle.fallbackEqualizer = runCatching {
@@ -541,7 +625,7 @@ class BassEngine(
                     if (shouldEnable) {
                         if (!bundle.lastBassEnabled) {
                             bb.enabled = true
-                            bundle.lastBassEnabled = true
+                            bundle.lastBassEnabled = bb.enabled
                         }
                         if (bb.strengthSupported &&
                             (bundle.lastBassStrength < 0 || abs(bassStrength - bundle.lastBassStrength) >= 6)
@@ -560,20 +644,16 @@ class BassEngine(
                 }
             }
 
-            // Fallback Equalizer (Android < 9 or DynamicsProcessing unavailable)
+            // Equalizer + BassBoost Engine (session 0 safe global mix, compatibility mode, or pre-API 28 fallback)
             bundle.fallbackEqualizer?.let { eq ->
                 runCatching {
-                    if (!bundle.lastFallbackEnabled) {
-                        eq.enabled = true
-                        bundle.lastFallbackEnabled = true
-                    }
                     val numBands = eq.numberOfBands.toInt()
                     val prevLevels = bundle.lastFallbackBandsMb ?: ShortArray(numBands) { Short.MIN_VALUE }
                         .also { bundle.lastFallbackBandsMb = it }
                     val levelRange = eq.bandLevelRange
                     val minMb = levelRange[0].toInt()
                     val maxMb = levelRange[1].toInt()
-                    val headroomCutDb = -(boost01 * 3.5f + extraGainDb * 0.22f)
+                    val headroomCutDb = -(boost01 * 1.8f)
 
                     for (b in 0 until numBands) {
                         val rangeHz = eq.getBandFreqRange(b.toShort())
@@ -583,12 +663,16 @@ class BassEngine(
                         val eqDb = if (targetUserEqEnabled) {
                             sampleUserEqForBand(bandMinHz, bandMaxHz)
                         } else 0f
-                        val totalDb = bassDb + eqDb + extraGainDb * 0.40f + headroomCutDb
+                        val totalDb = bassDb + eqDb + extraGainDb * 0.55f + headroomCutDb
                         val mb = (totalDb * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
                         if (prevLevels[b] == Short.MIN_VALUE || abs(mb - prevLevels[b]) >= 20) {
                             eq.setBandLevel(b.toShort(), mb)
                             prevLevels[b] = mb
                         }
+                    }
+                    if (!bundle.lastFallbackEnabled) {
+                        eq.enabled = true
+                        bundle.lastFallbackEnabled = eq.enabled
                     }
                 }
             }
@@ -658,32 +742,24 @@ class BassEngine(
 
     private fun releaseSessionLocked(sessionId: Int) {
         val bundle = bundles.remove(sessionId) ?: return
-        runCatching {
-            bundle.bassBoost?.let { bb ->
-                if (bb.strengthSupported) bb.setStrength(0)
-                bb.enabled = false
-                bb.release()
-            }
+        bundle.bassBoost?.let { bb ->
+            runCatching { if (bb.strengthSupported) bb.setStrength(0) }
+            runCatching { bb.enabled = false }
+            runCatching { bb.release() }
         }
-        runCatching {
-            bundle.fallbackEqualizer?.let { eq ->
-                eq.enabled = false
-                eq.release()
-            }
+        bundle.fallbackEqualizer?.let { eq ->
+            runCatching { eq.enabled = false }
+            runCatching { eq.release() }
         }
-        runCatching {
-            bundle.userEqualizer?.let { eq ->
-                eq.enabled = false
-                eq.release()
-            }
+        bundle.userEqualizer?.let { eq ->
+            runCatching { eq.enabled = false }
+            runCatching { eq.release() }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                bundle.dynamics?.let { dp ->
-                    dp.setInputGainAllChannelsTo(0f)
-                    dp.enabled = false
-                    dp.release()
-                }
+            bundle.dynamics?.let { dp ->
+                runCatching { dp.setInputGainAllChannelsTo(0f) }
+                runCatching { dp.enabled = false }
+                runCatching { dp.release() }
             }
         }
     }

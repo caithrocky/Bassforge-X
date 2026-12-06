@@ -133,13 +133,17 @@ class AudioCompatibilityManager(
             engineState.attachedSessions.any { it > 0 } ->
                 "App session(s) ${engineState.attachedSessions.filter { it > 0 }.joinToString(", ")}"
             engineState.usingSessionZeroFallback ->
-                "Session 0 fallback (no app session broadcast received yet)"
+                "Global mix safe Equalizer + BassBoost"
             else -> "Standby (ready for media session open broadcast)"
         }
 
         val summary = when (mode) {
             AudioProcessingMode.GLOBAL_MIX_EFFECT ->
-                "BassEngine active ($sessionLabel): smooth 50ms ramp, 4-band Pre-EQ + 350Hz vocal clearance + Limiter."
+                if (engineState.usingDynamicsProcessing) {
+                    "BassEngine active ($sessionLabel): smooth glide, 4-band Pre-EQ + 350Hz vocal clearance + Limiter."
+                } else {
+                    "BassEngine active ($sessionLabel): safe Equalizer + BassBoost + 350Hz vocal clearance."
+                }
             AudioProcessingMode.SESSION_EFFECT_ONLY ->
                 "AudioEffect HAL ready ($sessionLabel) on ${Build.MANUFACTURER} ${Build.MODEL}."
             AudioProcessingMode.HARDWARE_UNSUPPORTED ->
@@ -173,7 +177,8 @@ class AudioCompatibilityManager(
         eqState: EqualizerState,
         volumeState: VolumeEngineState,
         protectionConfig: ProtectionConfig = ProtectionConfig(),
-        isBluetoothOutput: Boolean = false
+        isBluetoothOutput: Boolean = false,
+        compatibilityEqualizerMode: Boolean = false
     ): ExternalSyncTelemetry {
         if (!bassState.isEnabled) {
             bassEngine.disableAndReleaseAll()
@@ -211,7 +216,8 @@ class AudioCompatibilityManager(
             userEqFreqsHz = userFreqs.toFloatArray(),
             userEqGainsDb = userGains,
             isBluetoothOutput = isBluetoothOutput,
-            groundShakerMode = bassState.groundShakerMode
+            groundShakerMode = bassState.groundShakerMode,
+            compatibilityEqualizerMode = compatibilityEqualizerMode
         )
 
         refreshCapabilities()

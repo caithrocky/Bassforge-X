@@ -19,7 +19,8 @@ data class AppSettings(
     val foregroundServiceEnabled: Boolean = true,
     val externalVisualizerEnabled: Boolean = true,
     val manualOverrideActive: Boolean = false,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val compatibilitySafeMode: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -32,6 +33,7 @@ class SettingsRepository(context: Context) {
         val EXTERNAL_VISUALIZER = booleanPreferencesKey("external_visualizer")
         val MANUAL_OVERRIDE = booleanPreferencesKey("manual_override")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val COMPATIBILITY_SAFE_MODE = booleanPreferencesKey("compatibility_safe_mode")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -41,7 +43,8 @@ class SettingsRepository(context: Context) {
             foregroundServiceEnabled = prefs[Keys.FOREGROUND_SERVICE] ?: true,
             externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: true,
             manualOverrideActive = prefs[Keys.MANUAL_OVERRIDE] ?: false,
-            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            compatibilitySafeMode = prefs[Keys.COMPATIBILITY_SAFE_MODE] ?: false
         )
     }
 
@@ -67,6 +70,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setCompatibilitySafeMode(enabled: Boolean) {
+        dataStore.edit { it[Keys.COMPATIBILITY_SAFE_MODE] = enabled }
     }
 
     suspend fun resetDefaults() {

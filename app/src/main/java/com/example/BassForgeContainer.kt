@@ -81,6 +81,8 @@ class BassForgeContainer(context: Context) {
     private var liveVisActive: Boolean = false
     @Volatile
     private var liveVisTimestampMs: Long = 0L
+    @Volatile
+    private var compatibilitySafeModeCached: Boolean = false
 
     fun onAppOpened() {
         isAppOpened = true
@@ -210,9 +212,19 @@ class BassForgeContainer(context: Context) {
 
         // Load saved speaker acoustic settings (while keeping master power OFF until user taps ON)
         appScope.launch {
+            settingsRepository.settingsFlow.collect { s ->
+                val changed = compatibilitySafeModeCached != s.compatibilitySafeMode
+                compatibilitySafeModeCached = s.compatibilitySafeMode
+                if (changed && bassDspProcessor.state.value.isEnabled) {
+                    syncExternalEffectsIfNeeded()
+                }
+            }
+        }
+        appScope.launch {
             onOutputRouteChanged(audioRoutingManager.activeDevice.value, preserveOffOnStartup = true)
             ensureForegroundServiceIfEnabled()
             val settings = settingsRepository.settingsFlow.first()
+            compatibilitySafeModeCached = settings.compatibilitySafeMode
             audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
         }
     }
@@ -302,7 +314,8 @@ class BassForgeContainer(context: Context) {
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value,
             protectionConfig = speakerProtectionEngine.config.value,
-            isBluetoothOutput = audioRoutingManager.activeDevice.value.isBluetooth
+            isBluetoothOutput = audioRoutingManager.activeDevice.value.isBluetooth,
+            compatibilityEqualizerMode = compatibilitySafeModeCached
         )
         lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
         pushProtectionTelemetry()

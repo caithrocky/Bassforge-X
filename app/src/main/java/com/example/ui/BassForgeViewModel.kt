@@ -169,6 +169,12 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setCompatibilitySafeMode(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setCompatibilitySafeMode(enabled)
+        }
+    }
+
     fun hasRecordAudioPermission(): Boolean = container.audioVisualizer.hasRecordAudioPermission()
 
     fun resetAllAppSettings() {

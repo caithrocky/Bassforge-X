@@ -401,6 +401,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onAutoRestoreProfileChange = vm::setAutoRestoreSpeakerProfile,
                             onForegroundServiceChange = vm::setForegroundServiceEnabled,
                             onExternalVisualizerChange = vm::setExternalVisualizerEnabled,
+                            onCompatibilitySafeModeChange = vm::setCompatibilitySafeMode,
                             onRefreshTelemetry = vm::refreshSystemTelemetry,
                             onResetProtectionCounters = vm::resetProtectionCounters,
                             onResetAllSettings = vm::resetAllAppSettings

@@ -77,6 +77,7 @@ fun SettingsScreen(
     onAutoRestoreProfileChange: (Boolean) -> Unit,
     onForegroundServiceChange: (Boolean) -> Unit,
     onExternalVisualizerChange: (Boolean) -> Unit,
+    onCompatibilitySafeModeChange: (Boolean) -> Unit = {},
     onRefreshTelemetry: () -> Unit,
     onResetProtectionCounters: () -> Unit,
     onResetAllSettings: () -> Unit
@@ -264,6 +265,13 @@ fun SettingsScreen(
                             onExternalVisualizerChange(want)
                         }
                     }
+                )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                SettingToggleRow(
+                    title = "Safe Compatibility Engine (Equalizer + BassBoost)",
+                    subtitle = "Uses universal Equalizer + BassBoost on all audio sessions if a device's DynamicsProcessing mutes output",
+                    checked = settings.compatibilitySafeMode,
+                    onCheckedChange = onCompatibilitySafeModeChange
                 )
             }
         }
