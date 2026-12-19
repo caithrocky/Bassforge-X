@@ -23,6 +23,11 @@ import com.example.dsp.EqualizerProcessor
 import com.example.dsp.SpeakerProtectionEngine
 import com.example.dsp.VolumeEnhancementEngine
 import com.example.media.BassMediaSessionManager
+import com.example.phantom.PhantomCapabilityProbe
+import com.example.phantom.PhantomCapabilityReport
+import com.example.phantom.PhantomGestureActivity
+import com.example.phantom.PhantomModeController
+import com.example.phantom.PhantomScreenOffReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,9 +63,14 @@ class BassForgeContainer(context: Context) {
     val audioVisualizer = AudioVisualizer(appContext)
     private var appSessionReceiver: AudioSessionReceiver? = null
     private var volumeReceiver: android.content.BroadcastReceiver? = null
+    private var phantomScreenOffReceiver: PhantomScreenOffReceiver? = null
 
-    // 4. External Media Session Monitoring
+    // 4. External Media Session Monitoring & Phantom Mode
     val mediaSessionManager = BassMediaSessionManager(appContext)
+    val phantomModeController = PhantomModeController(appScope)
+    val phantomCapabilityReport: PhantomCapabilityReport by lazy {
+        PhantomCapabilityProbe.probe(appContext)
+    }
 
     private var initialized = false
     @Volatile
@@ -83,6 +93,8 @@ class BassForgeContainer(context: Context) {
     private var liveVisTimestampMs: Long = 0L
     @Volatile
     private var compatibilitySafeModeCached: Boolean = false
+    @Volatile
+    private var phantomSleepTriggerCached: Boolean = true
 
     fun onAppOpened() {
         isAppOpened = true
@@ -103,6 +115,8 @@ class BassForgeContainer(context: Context) {
         appSessionReceiver = null
         volumeReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
         volumeReceiver = null
+        phantomScreenOffReceiver?.unregister(appContext)
+        phantomScreenOffReceiver = null
         calibrationToneGenerator.onAudioSessionOpened = null
         calibrationToneGenerator.onAudioSessionClosed = null
         calibrationToneGenerator.stop()
@@ -111,6 +125,7 @@ class BassForgeContainer(context: Context) {
         bluetoothManager.stop()
         mediaSessionManager.stopMonitoring()
         audioRoutingManager.stopMonitoring()
+        phantomModeController.reset()
         com.example.service.BassForgeAudioService.stopForegroundService(appContext)
     }
 
@@ -155,6 +170,23 @@ class BassForgeContainer(context: Context) {
                     androidx.core.content.ContextCompat.RECEIVER_EXPORTED
                 )
             }
+        }
+
+        if (phantomScreenOffReceiver == null) {
+            phantomScreenOffReceiver = PhantomScreenOffReceiver(
+                onScreenOff = {
+                    val shouldArm = isAppOpened &&
+                        phantomSleepTriggerCached &&
+                        (bassDspProcessor.state.value.isEnabled || mediaSessionManager.state.value.isPlaying)
+                    if (shouldArm) {
+                        phantomModeController.sleepNow()
+                        PhantomGestureActivity.launchForSleep(appContext)
+                    }
+                },
+                onUserUnlocked = {
+                    phantomModeController.reset()
+                }
+            ).also { it.register(appContext) }
         }
 
         calibrationToneGenerator.onAudioSessionOpened = { sessionId ->
@@ -215,6 +247,7 @@ class BassForgeContainer(context: Context) {
             settingsRepository.settingsFlow.collect { s ->
                 val changed = compatibilitySafeModeCached != s.compatibilitySafeMode
                 compatibilitySafeModeCached = s.compatibilitySafeMode
+                phantomSleepTriggerCached = s.phantomSleepTriggerEnabled
                 if (changed && bassDspProcessor.state.value.isEnabled) {
                     syncExternalEffectsIfNeeded()
                 }
@@ -225,6 +258,7 @@ class BassForgeContainer(context: Context) {
             ensureForegroundServiceIfEnabled()
             val settings = settingsRepository.settingsFlow.first()
             compatibilitySafeModeCached = settings.compatibilitySafeMode
+            phantomSleepTriggerCached = settings.phantomSleepTriggerEnabled
             audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
         }
     }

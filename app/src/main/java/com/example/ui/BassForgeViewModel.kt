@@ -36,6 +36,8 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     val visualizerFrame = container.audioVisualizer.frame
     val externalMediaState = container.mediaSessionManager.state
     val activeSpeakerProfile = container.speakerProfileManager.activeProfile
+    val phantomModeController = container.phantomModeController
+    val phantomCapabilityReport = container.phantomCapabilityReport
 
     val savedProfiles: StateFlow<List<SpeakerProfile>> = container.speakerProfileManager.allProfiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -102,6 +104,8 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- External Media Transport ---
     fun toggleExternalPlayPause() = container.mediaSessionManager.togglePlayPause()
+    fun externalPlay() = container.mediaSessionManager.play()
+    fun externalPause() = container.mediaSessionManager.pause()
     fun externalNext() = container.mediaSessionManager.skipToNext()
     fun externalPrev() = container.mediaSessionManager.skipToPrevious()
 
@@ -172,6 +176,18 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setCompatibilitySafeMode(enabled: Boolean) {
         viewModelScope.launch {
             container.settingsRepository.setCompatibilitySafeMode(enabled)
+        }
+    }
+
+    fun setPhantomHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomHapticsEnabled(enabled)
+        }
+    }
+
+    fun setPhantomSleepTriggerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomSleepTriggerEnabled(enabled)
         }
     }
 

@@ -192,57 +192,66 @@ class BassDSPProcessor(
         val intensity = state.intensityPercent / 100.0
 
         val gs = state.groundShakerMode
+        val isDeep = profile == BassProfile.DEEP_BASS || profile == BassProfile.ULTRA_DEEP || profile == BassProfile.CINEMA_BASS
         val baseShelfFreq = when {
             profile == BassProfile.CUSTOM_BASS -> custom.shelfFreqHz
-            gs -> minOf(state.centerHz, 54f).coerceAtLeast(38f)
+            gs -> minOf(state.centerHz, 44f).coerceAtLeast(32f)
+            isDeep -> minOf(state.centerHz, 58f).coerceAtLeast(34f)
             else -> state.centerHz
         }
         val rawShelfGain = if (profile == BassProfile.CUSTOM_BASS) custom.shelfGainDb else profile.maxShelfGainDb
         val basePunchFreq = when {
             profile == BassProfile.CUSTOM_BASS -> custom.punchFreqHz
-            gs -> (baseShelfFreq * 1.85f).coerceIn(70f, 110f)
+            gs -> (baseShelfFreq * 1.9f).coerceIn(66f, 96f)
+            isDeep -> (baseShelfFreq * 2.0f).coerceIn(72f, 118f)
             else -> (state.centerHz * 2.2f).coerceIn(45f, 18000f)
         }
         val rawPunchGain = if (profile == BassProfile.CUSTOM_BASS) {
             custom.punchGainDb
         } else if (gs) {
-            profile.maxPunchGainDb * 0.72f // Soft rounded upper-bass transition instead of hard knock
+            profile.maxPunchGainDb * 0.92f // Deep rounded low-end pressure without harsh knock
         } else {
             profile.maxPunchGainDb
         }
         val rawHarmonic = if (profile == BassProfile.CUSTOM_BASS) custom.harmonicDrive else profile.subHarmonicDrive
         val baseMudCut = when {
             profile == BassProfile.CUSTOM_BASS -> custom.mudCutDb
-            gs -> -2.4f
+            gs -> -3.2f
+            isDeep -> -2.2f
             else -> -1.5f
         }
         val profileHpf = if (profile == BassProfile.CUSTOM_BASS) custom.highPassCutoffHz else profile.defaultHighPassFloorHz
 
-        // Speaker safety: never allow HPF below safeHighPassHz
+        // Speaker safety: never allow HPF below safeHighPassHz (Ground Shaker & Deep reach deeper safely)
         val effectiveHpf = if (gs) {
-            max(minOf(state.safeHighPassHz, 26f), profileHpf * 0.9f)
+            max(minOf(state.safeHighPassHz, 22f), profileHpf * 0.85f).coerceAtLeast(20f)
+        } else if (isDeep) {
+            max(minOf(state.safeHighPassHz, 26f), profileHpf * 0.92f).coerceAtLeast(20f)
         } else {
             max(state.safeHighPassHz, profileHpf)
         }
 
         // Night mode gently reigns in sub-bass peak & boosts vocal intelligibility
         val nightScale = if (state.nightMode) 0.65 else 1.0
-        val cinemaShelfExtra = if (state.cinemaMode) 2.5 else 0.0
-        val groundShakerExtra = if (gs) 3.4 else 0.0
-        val boosterExtraBassDb = ((volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 5.5
+        val cinemaShelfExtra = if (state.cinemaMode) 3.0 else 0.0
+        val groundShakerExtra = if (gs) 9.0 else 0.0
+        val boosterExtraBassDb = ((volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 8.0
         val protScale = protectionEngine.getDynamicBassScale()
         val adaptScale = if (state.smartBassAdaptation) adaptiveScale else 1.0
 
         val combinedScale = intensity * nightScale * protScale * adaptScale
+        val maxGainCap = if (gs) 31.5 else (deviceMaxSafeBassGainDb + 6.5f).coerceAtMost(28.5f).toDouble()
         val cappedShelfGain = (((rawShelfGain + cinemaShelfExtra + groundShakerExtra) * combinedScale) + boosterExtraBassDb * intensity * nightScale)
-            .coerceIn(0.0, (deviceMaxSafeBassGainDb + 3.5f).coerceAtMost(26.0f).toDouble())
-        val subWeightFreq = if (gs) 46.0 else state.centerHz.toDouble().coerceIn(36.0, 90.0)
+            .coerceIn(0.0, maxGainCap)
+        val subWeightFreq = if (gs) 38.0 else if (isDeep) 42.0 else state.centerHz.toDouble().coerceIn(36.0, 90.0)
         val subWeightGain = if (gs) {
-            (cappedShelfGain * 0.36).coerceIn(0.0, 7.6)
+            (cappedShelfGain * 0.44).coerceIn(0.0, 12.0)
+        } else if (isDeep) {
+            (cappedShelfGain * 0.36).coerceIn(0.0, 8.8)
         } else {
             (cappedShelfGain * 0.30).coerceIn(0.0, 6.8)
         }
-        val cappedPunchGain = (rawPunchGain * combinedScale + boosterExtraBassDb * 0.45 * intensity).coerceIn(-3.0, 10.5)
+        val cappedPunchGain = (rawPunchGain * combinedScale + boosterExtraBassDb * 0.55 * intensity).coerceIn(-3.0, 12.5)
 
         // Synchronize vocal midrange smoothly: clear 350Hz mud so deep bass dominates without masking voices,
         // and tuck 3kHz back when bass drops down so vocals never spike abruptly.
@@ -269,8 +278,8 @@ class BassDSPProcessor(
             punchGainDb = cappedPunchGain,
             mudCutDb = effectiveMudCut,
             vocalBoostDb = vocalBoost,
-            harmonicDrive = (rawHarmonic * combinedScale * (if (gs) 1.12 else 1.0)).coerceIn(0.0, 0.95),
-            softCurveQ = if (gs) 0.64 else 0.72
+            harmonicDrive = (rawHarmonic * combinedScale * (if (gs) 1.30 else if (isDeep) 1.12 else 1.0)).coerceIn(0.0, 1.0),
+            softCurveQ = if (gs) 0.62 else 0.70
         )
     }
 
@@ -368,19 +377,19 @@ class BassDSPProcessor(
                 val subL = subExtractLp.processLeft(dryL).coerceIn(-0.88, 0.88)
                 val subR = subExtractLp.processRight(dryR).coerceIn(-0.88, 0.88)
 
-                // Pure 2nd-order even warmth (zero hard tanh square-wave clipping)
-                val shapedL = 0.30 * subL * subL
-                val shapedR = 0.30 * subR * subR
+                // Pure 2nd-order even sub-warmth (zero hard square-wave clipping)
+                val shapedL = 0.42 * subL * subL
+                val shapedR = 0.42 * subR * subR
 
                 // Strip DC from quadratic 2nd-harmonic term
                 harmonicDcL = 0.997 * harmonicDcL + 0.003 * shapedL
                 harmonicDcR = 0.997 * harmonicDcR + 0.003 * shapedR
 
-                // Strict bandpass (48 Hz .. 160 Hz) blocks any high-frequency scratch/buzz
+                // Strict bandpass (44 Hz .. 142/160 Hz) blocks any high-frequency scratch/buzz
                 val harmL = harmonicLp.processLeft(harmonicHp.processLeft(shapedL - harmonicDcL))
                 val harmR = harmonicLp.processRight(harmonicHp.processRight(shapedR - harmonicDcR))
 
-                val blend = smoothedHarmonicDrive * 0.25
+                val blend = smoothedHarmonicDrive * if (st.groundShakerMode) 0.42 else 0.30
                 outL += harmL * blend
                 outR += harmR * blend
             }

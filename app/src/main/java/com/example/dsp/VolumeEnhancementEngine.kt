@@ -143,7 +143,7 @@ class VolumeEnhancementEngine(
 
         val normalLinear = (st.normalGainPercent / 100.0).coerceIn(0.0, 1.0)
         val enhancedLinear = 10.0.pow(st.enhancedGainDb.coerceIn(0f, 24f) / 20.0)
-        val boosterOverdriveDb = ((st.volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 12.0
+        val boosterOverdriveDb = ((st.volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * 15.0
         val boosterLinear = 10.0.pow(boosterOverdriveDb / 20.0)
 
         var sumSq = 0.0

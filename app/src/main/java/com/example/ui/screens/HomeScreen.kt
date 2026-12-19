@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -139,7 +140,8 @@ fun HomeScreen(
     onNavigateToDevices: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onSelectCenterHz: (Float) -> Unit = {},
-    onNavigateToTestTone: () -> Unit = {}
+    onNavigateToTestTone: () -> Unit = {},
+    onNavigateToPhantomMode: () -> Unit = {}
 ) {
     var micGranted by remember { mutableStateOf(hasRecordAudioPermission) }
     LaunchedEffect(hasRecordAudioPermission) {
@@ -171,8 +173,8 @@ fun HomeScreen(
             } else {
                 bassState.activeProfile.maxShelfGainDb
             }
-            val groundShakerBonus = if (bassState.groundShakerMode) 3.4f else 0f
-            val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.5f
+            val groundShakerBonus = if (bassState.groundShakerMode) 9.0f else 0f
+            val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 8.0f
             val nightScale = if (bassState.nightMode) 0.65f else 1f
             ((rawShelf + groundShakerBonus + boostExtra) * (bassState.intensityPercent / 100f) * nightScale)
         }
@@ -662,6 +664,61 @@ fun HomeScreen(
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = TextPrimary)
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    onClick = onNavigateToPhantomMode,
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black,
+                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("home_open_phantom_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TouchApp,
+                                contentDescription = "Open Phantom Mode",
+                                tint = CyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "PHANTOM MODE",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CyanAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Arms on screen-off / sleep • Self-drawing gestures • Auto-exit on unlock",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = CyanAccent.copy(alpha = 0.8f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
 

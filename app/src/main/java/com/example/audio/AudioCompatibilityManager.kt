@@ -6,6 +6,7 @@ import android.os.Build
 import com.example.domain.model.AudioCompatibilityReport
 import com.example.domain.model.AudioProcessingMode
 import com.example.domain.model.BassEngineState
+import com.example.domain.model.BassProfile
 import com.example.domain.model.EffectCapabilityItem
 import com.example.domain.model.EqualizerState
 import com.example.domain.model.ProtectionConfig
@@ -93,7 +94,7 @@ class AudioCompatibilityManager(
                 implementor = bassDesc?.implementor ?: "Not Present",
                 isAvailable = bassDesc != null,
                 attachedToSession = engineState.isActive && bassDesc != null,
-                notes = if (bassDesc != null) "Capped at strength 600/1000 for distortion-free sub weight" else "Missing in device audio_effects.xml"
+                notes = if (bassDesc != null) "Adaptive strength up to 1000/1000 (Ground Shaker) & 900/1000 (Deep)" else "Missing in device audio_effects.xml"
             ),
             EffectCapabilityItem(
                 name = "Graphic Equalizer",
@@ -108,8 +109,13 @@ class AudioCompatibilityManager(
                 uuid = UUID_LOUDNESS.toString(),
                 implementor = loudDesc?.implementor ?: "Not Present",
                 isAvailable = loudDesc != null,
-                attachedToSession = false,
-                notes = if (loudDesc != null) "Available in HAL (DynamicsProcessing headroom + limiter active)" else "Not reported by HAL"
+                attachedToSession = engineState.appliedLoudnessGainMb > 0,
+                notes = when {
+                    engineState.appliedLoudnessGainMb > 0 ->
+                        String.format(java.util.Locale.US, "Active: +%.1f dB real volume lift", engineState.appliedLoudnessGainMb / 100f)
+                    loudDesc != null -> "Standby — engages automatically for Volume Booster (>100%)"
+                    else -> "Not reported by HAL"
+                }
             ),
             EffectCapabilityItem(
                 name = "Audio Visualizer",
@@ -192,8 +198,12 @@ class AudioCompatibilityManager(
 
         val nightScale = if (bassState.nightMode) 0.65f else 1.0f
         val boost01 = ((bassState.intensityPercent / 100f) * nightScale).coerceIn(0f, 1f)
-        val boosterExtraDb = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.0f +
-            (volumeState.enhancedGainDb * 0.20f)
+        val isDeepProfile = bassState.activeProfile == BassProfile.DEEP_BASS ||
+            bassState.activeProfile == BassProfile.ULTRA_DEEP ||
+            bassState.activeProfile == BassProfile.CINEMA_BASS ||
+            bassState.activeProfile == BassProfile.CLUB_BASS
+        val boosterExtraDb = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 14.0f +
+            (volumeState.enhancedGainDb * 0.45f)
 
         val userFreqs = eqState.bandMode.frequenciesHz
         val userGains = FloatArray(userFreqs.size) { idx ->
@@ -217,14 +227,24 @@ class AudioCompatibilityManager(
             userEqGainsDb = userGains,
             isBluetoothOutput = isBluetoothOutput,
             groundShakerMode = bassState.groundShakerMode,
-            compatibilityEqualizerMode = compatibilityEqualizerMode
+            compatibilityEqualizerMode = compatibilityEqualizerMode,
+            deepProfileBoost = isDeepProfile,
+            volumeBoosterPercent = volumeState.volumeBoosterPercent,
+            enhancedGainDb = volumeState.enhancedGainDb
         )
 
         refreshCapabilities()
 
-        val appliedBassDb = (if (bassState.groundShakerMode) 11.5f else 9.0f) * boost01 +
-            (boost01 * (if (bassState.groundShakerMode) 5.5f else 4.5f))
-        val bassLoad = (boost01 * (if (bassState.groundShakerMode) 0.86f else 0.78f)).coerceIn(0.10f, 0.92f)
+        val appliedBassDb = when {
+            bassState.groundShakerMode -> (16.5f + 10.5f) * boost01
+            isDeepProfile -> (13.5f + 7.5f) * boost01
+            else -> (9.0f + 4.5f) * boost01
+        }
+        val bassLoad = (boost01 * when {
+            bassState.groundShakerMode -> 0.94f
+            isDeepProfile -> 0.86f
+            else -> 0.78f
+        }).coerceIn(0.10f, 0.96f)
         return ExternalSyncTelemetry(
             appliedBoostDb = appliedBassDb + boosterExtraDb,
             configuredBassLoad = bassLoad,

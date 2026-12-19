@@ -165,11 +165,21 @@ class BassMediaSessionManager(context: Context) {
     }
 
     fun play() {
-        runCatching { activeController?.transportControls?.play() }
+        val controller = activeController
+        if (controller != null) {
+            runCatching { controller.transportControls.play() }
+        } else {
+            dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+        }
     }
 
     fun pause() {
-        runCatching { activeController?.transportControls?.pause() }
+        val controller = activeController
+        if (controller != null) {
+            runCatching { controller.transportControls.pause() }
+        } else {
+            dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
+        }
     }
 
     fun togglePlayPause() {
@@ -177,11 +187,31 @@ class BassMediaSessionManager(context: Context) {
     }
 
     fun skipToNext() {
-        runCatching { activeController?.transportControls?.skipToNext() }
+        val controller = activeController
+        if (controller != null) {
+            runCatching { controller.transportControls.skipToNext() }
+        } else {
+            dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
     }
 
     fun skipToPrevious() {
-        runCatching { activeController?.transportControls?.skipToPrevious() }
+        val controller = activeController
+        if (controller != null) {
+            runCatching { controller.transportControls.skipToPrevious() }
+        } else {
+            dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
+    }
+
+    private fun dispatchMediaKey(keyCode: Int) {
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        runCatching {
+            val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+            val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+            audioManager.dispatchMediaKeyEvent(down)
+            audioManager.dispatchMediaKeyEvent(up)
+        }
     }
 
     private fun detachController() {

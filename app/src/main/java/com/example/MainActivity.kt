@@ -55,6 +55,7 @@ import com.example.ui.screens.BassEngineScreen
 import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PhantomModeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SpeakerScreen
 import com.example.ui.screens.TestToneScreen
@@ -162,14 +163,15 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
             .fillMaxSize()
             .background(ObsidianBlack)
     ) {
-        val useNavigationRail = maxWidth >= 600.dp
+        val isPhantomFullScreen = currentRoute == "phantom"
+        val useNavigationRail = maxWidth >= 600.dp && !isPhantomFullScreen
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = ObsidianBlack,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = if (isPhantomFullScreen) androidx.compose.ui.graphics.Color.Black else ObsidianBlack,
+            contentWindowInsets = if (isPhantomFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useNavigationRail) {
+                if (!useNavigationRail && !isPhantomFullScreen) {
                     Column {
                         HorizontalDivider(thickness = 1.dp, color = CardBorder)
                         NavigationBar(
@@ -287,7 +289,8 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onNavigateToDevices = { navigateTo(BassForgeRoute.DEVICES) },
                             onNavigateToSettings = { navigateTo(BassForgeRoute.SETTINGS) },
                             onSelectCenterHz = vm::setCenterHz,
-                            onNavigateToTestTone = { navController.navigate("test_tone") }
+                            onNavigateToTestTone = { navController.navigate("test_tone") },
+                            onNavigateToPhantomMode = { navController.navigate("phantom") }
                         )
                     }
 
@@ -359,6 +362,21 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                         )
                     }
 
+                    composable("phantom") {
+                        PhantomModeScreen(
+                            controller = vm.phantomModeController,
+                            capabilityReport = vm.phantomCapabilityReport,
+                            externalMediaState = externalMediaState,
+                            bassState = bassState,
+                            hapticsEnabled = appSettings.phantomHapticsEnabled,
+                            onMediaPrev = vm::externalPrev,
+                            onMediaNext = vm::externalNext,
+                            onMediaPause = vm::externalPause,
+                            onMediaPlay = vm::externalPlay,
+                            onExit = { navController.popBackStack() }
+                        )
+                    }
+
                     composable(BassForgeRoute.EQUALIZER.route) {
                         EqualizerScreen(
                             eqState = eqState,
@@ -402,6 +420,10 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onForegroundServiceChange = vm::setForegroundServiceEnabled,
                             onExternalVisualizerChange = vm::setExternalVisualizerEnabled,
                             onCompatibilitySafeModeChange = vm::setCompatibilitySafeMode,
+                            phantomCapabilityReport = vm.phantomCapabilityReport,
+                            onPhantomHapticsChange = vm::setPhantomHapticsEnabled,
+                            onPhantomSleepTriggerChange = vm::setPhantomSleepTriggerEnabled,
+                            onOpenPhantomMode = { navController.navigate("phantom") },
                             onRefreshTelemetry = vm::refreshSystemTelemetry,
                             onResetProtectionCounters = vm::resetProtectionCounters,
                             onResetAllSettings = vm::resetAllAppSettings

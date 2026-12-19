@@ -20,7 +20,9 @@ data class AppSettings(
     val externalVisualizerEnabled: Boolean = true,
     val manualOverrideActive: Boolean = false,
     val onboardingCompleted: Boolean = false,
-    val compatibilitySafeMode: Boolean = false
+    val compatibilitySafeMode: Boolean = false,
+    val phantomHapticsEnabled: Boolean = true,
+    val phantomSleepTriggerEnabled: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -34,6 +36,8 @@ class SettingsRepository(context: Context) {
         val MANUAL_OVERRIDE = booleanPreferencesKey("manual_override")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val COMPATIBILITY_SAFE_MODE = booleanPreferencesKey("compatibility_safe_mode")
+        val PHANTOM_HAPTICS = booleanPreferencesKey("phantom_haptics")
+        val PHANTOM_SLEEP_TRIGGER = booleanPreferencesKey("phantom_sleep_trigger")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -44,7 +48,9 @@ class SettingsRepository(context: Context) {
             externalVisualizerEnabled = prefs[Keys.EXTERNAL_VISUALIZER] ?: true,
             manualOverrideActive = prefs[Keys.MANUAL_OVERRIDE] ?: false,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
-            compatibilitySafeMode = prefs[Keys.COMPATIBILITY_SAFE_MODE] ?: false
+            compatibilitySafeMode = prefs[Keys.COMPATIBILITY_SAFE_MODE] ?: false,
+            phantomHapticsEnabled = prefs[Keys.PHANTOM_HAPTICS] ?: true,
+            phantomSleepTriggerEnabled = prefs[Keys.PHANTOM_SLEEP_TRIGGER] ?: true
         )
     }
 
@@ -74,6 +80,14 @@ class SettingsRepository(context: Context) {
 
     suspend fun setCompatibilitySafeMode(enabled: Boolean) {
         dataStore.edit { it[Keys.COMPATIBILITY_SAFE_MODE] = enabled }
+    }
+
+    suspend fun setPhantomHapticsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PHANTOM_HAPTICS] = enabled }
+    }
+
+    suspend fun setPhantomSleepTriggerEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PHANTOM_SLEEP_TRIGGER] = enabled }
     }
 
     suspend fun resetDefaults() {

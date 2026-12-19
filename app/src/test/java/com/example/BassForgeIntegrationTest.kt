@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -208,5 +209,24 @@ class BassForgeIntegrationTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("freq_chip_40").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("freq_chip_4000").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `home screen opens phantom mode asleep with no permanent chrome`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_open_phantom_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("phantom_screen_root").assertIsDisplayed()
+        org.junit.Assert.assertTrue(
+            composeTestRule.onAllNodesWithTag("phantom_overlay_symbol").fetchSemanticsNodes().isEmpty()
+        )
+        org.junit.Assert.assertTrue(
+            composeTestRule.onAllNodesWithTag("phantom_wake_panel").fetchSemanticsNodes().isEmpty()
+        )
+        org.junit.Assert.assertTrue(
+            composeTestRule.onAllNodesWithTag("nav_home").fetchSemanticsNodes().isEmpty()
+        )
     }
 }

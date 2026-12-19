@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -50,6 +51,8 @@ import com.example.audio.BluetoothConnectionState
 import com.example.data.AppSettings
 import com.example.domain.model.AudioCompatibilityReport
 import com.example.domain.model.ExternalMediaSessionState
+import com.example.phantom.PhantomCapabilityReport
+import com.example.phantom.PhantomHardwareSupport
 import com.example.ui.components.BassForgePanel
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
@@ -78,6 +81,10 @@ fun SettingsScreen(
     onForegroundServiceChange: (Boolean) -> Unit,
     onExternalVisualizerChange: (Boolean) -> Unit,
     onCompatibilitySafeModeChange: (Boolean) -> Unit = {},
+    phantomCapabilityReport: PhantomCapabilityReport = PhantomCapabilityReport(),
+    onPhantomHapticsChange: (Boolean) -> Unit = {},
+    onPhantomSleepTriggerChange: (Boolean) -> Unit = {},
+    onOpenPhantomMode: () -> Unit = {},
     onRefreshTelemetry: () -> Unit,
     onResetProtectionCounters: () -> Unit,
     onResetAllSettings: () -> Unit
@@ -273,6 +280,83 @@ fun SettingsScreen(
                     checked = settings.compatibilitySafeMode,
                     onCheckedChange = onCompatibilitySafeModeChange
                 )
+            }
+        }
+
+        // 2b. Phantom Mode (Infinix Hot 40i-inspired Screen-Off Gestures)
+        item {
+            BassForgePanel {
+                ConsoleSectionHeader(
+                    title = "PHANTOM MODE • SCREEN-OFF GESTURES",
+                    icon = Icons.Rounded.TouchApp,
+                    iconTint = CyanAccent,
+                    trailing = {
+                        ConsoleStatusPill(
+                            text = phantomCapabilityReport.support.badgeText,
+                            color = if (phantomCapabilityReport.support == PhantomHardwareSupport.OEM_RESTRICTED) {
+                                SignalAmber
+                            } else {
+                                ElectricBlue
+                            }
+                        )
+                    }
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = phantomCapabilityReport.activeModeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAccent
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = phantomCapabilityReport.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                InfoCell(
+                    label = "GESTURES (2.5s TEMPORARY ILLUMINATION)",
+                    value = "Swipe Left: Previous • Swipe Right: Next • Swipe Up: Pause • Swipe Down: Resume • Double Tap: Wake • Back / Hold: Exit",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (phantomCapabilityReport.hasProximitySensor || phantomCapabilityReport.hasSignificantMotionSensor || phantomCapabilityReport.detectedWakeSensors.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    InfoCell(
+                        label = "DETECTED HARDWARE SENSORS",
+                        value = buildList {
+                            if (phantomCapabilityReport.hasProximitySensor) add("Proximity")
+                            if (phantomCapabilityReport.hasSignificantMotionSensor) add("Significant Motion")
+                            addAll(phantomCapabilityReport.detectedWakeSensors)
+                        }.joinToString(" • "),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                SettingToggleRow(
+                    title = "Only Trigger When Phone Sleeps / Screen Off",
+                    subtitle = "Arms the pure-black Phantom lockscreen when screen turns off during playback and closes automatically once unlocked",
+                    checked = settings.phantomSleepTriggerEnabled,
+                    onCheckedChange = onPhantomSleepTriggerChange
+                )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                SettingToggleRow(
+                    title = "Subtle Gesture Haptics",
+                    subtitle = "Brief tactile confirmation when a sleeping-screen gesture fires",
+                    checked = settings.phantomHapticsEnabled,
+                    onCheckedChange = onPhantomHapticsChange
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onOpenPhantomMode,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("settings_open_phantom_button")
+                ) {
+                    Text("Enter Phantom Mode", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 

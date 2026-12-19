@@ -43,6 +43,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".phantom.PhantomGestureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BassForgeX"
+            android:turnScreenOn="false" />
+
         <service
             android:name=".service.BassForgeAudioService"
             android:exported="false"

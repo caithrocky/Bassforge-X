@@ -1,0 +1,235 @@
+package com.example
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import com.example.domain.model.BassEngineState
+import com.example.domain.model.ExternalMediaSessionState
+import com.example.phantom.PhantomCapabilityProbe
+import com.example.phantom.PhantomCapabilityReport
+import com.example.phantom.PhantomGesture
+import com.example.phantom.PhantomGestureClassifier
+import com.example.phantom.PhantomHardwareSupport
+import com.example.phantom.PhantomModeController
+import com.example.ui.screens.PhantomModeScreen
+import com.example.ui.theme.BassForgeTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PhantomModeTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    @Test
+    fun `gesture classifier maps all four swipes accurately and ignores micro-drags`() {
+        assertEquals(PhantomGesture.SWIPE_LEFT, PhantomGestureClassifier.classifySwipe(-200f, 15f, 100f))
+        assertEquals(PhantomGesture.SWIPE_RIGHT, PhantomGestureClassifier.classifySwipe(200f, -10f, 100f))
+        assertEquals(PhantomGesture.SWIPE_UP, PhantomGestureClassifier.classifySwipe(12f, -220f, 100f))
+        assertEquals(PhantomGesture.SWIPE_DOWN, PhantomGestureClassifier.classifySwipe(-18f, 210f, 100f))
+        assertNull(PhantomGestureClassifier.classifySwipe(20f, 18f, 100f))
+        assertNull(PhantomGestureClassifier.classifySwipe(-40f, 0f, 100f))
+    }
+
+    @Test
+    fun `controller starts asleep wakes briefly and restarts timer on consecutive gestures`() = runTest {
+        val controller = PhantomModeController(
+            scope = this,
+            defaultDisplayMs = 2500L,
+            wakeDisplayMs = 2800L
+        )
+
+        assertFalse(controller.state.value.isAwake)
+        assertNull(controller.state.value.activeGesture)
+
+        // First gesture wakes display for 2.5s
+        controller.triggerGesture(PhantomGesture.SWIPE_RIGHT)
+        assertTrue(controller.state.value.isAwake)
+        assertEquals(PhantomGesture.SWIPE_RIGHT, controller.state.value.activeGesture)
+        assertEquals(1L, controller.state.value.eventSequence)
+
+        // After 2.0s a new gesture restarts the 2.5s timer cleanly
+        advanceTimeBy(2000L)
+        runCurrent()
+        assertTrue(controller.state.value.isAwake)
+
+        controller.triggerGesture(PhantomGesture.SWIPE_UP)
+        assertEquals(PhantomGesture.SWIPE_UP, controller.state.value.activeGesture)
+        assertEquals(2L, controller.state.value.eventSequence)
+
+        // 1.5s after second gesture (3.5s total) must STILL be awake because timer restarted
+        advanceTimeBy(1500L)
+        runCurrent()
+        assertTrue(controller.state.value.isAwake)
+
+        // Past full 2.5s from second gesture -> returns automatically to sleep
+        advanceTimeBy(1100L)
+        runCurrent()
+        assertFalse(controller.state.value.isAwake)
+    }
+
+    @Test
+    fun `capability probe clearly distinguishes hardware support from black screen alternative`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val report = PhantomCapabilityProbe.probe(context)
+        assertTrue(
+            report.support == PhantomHardwareSupport.OEM_RESTRICTED ||
+                report.support == PhantomHardwareSupport.SOFTWARE_ALTERNATIVE
+        )
+        assertTrue(report.summary.isNotBlank())
+        assertTrue(report.activeModeLabel.isNotBlank())
+    }
+
+    @Test
+    fun `phantom screen starts black handles all gestures fades back to black automatically`() {
+        var prevCount = 0
+        var nextCount = 0
+        var pauseCount = 0
+        var playCount = 0
+        var exitCount = 0
+
+        val testScope = TestScope()
+        val controller = PhantomModeController(
+            scope = testScope,
+            defaultDisplayMs = 2500L,
+            wakeDisplayMs = 2800L
+        )
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.setContent {
+            BassForgeTheme {
+                PhantomModeScreen(
+                    controller = controller,
+                    capabilityReport = PhantomCapabilityReport(support = PhantomHardwareSupport.OEM_RESTRICTED),
+                    externalMediaState = ExternalMediaSessionState(
+                        title = "Midnight Sub",
+                        artist = "Audio Lab",
+                        appName = "Spotify",
+                        isPlaying = true,
+                        hasActiveSession = true
+                    ),
+                    bassState = BassEngineState(isEnabled = true, centerHz = 40f),
+                    hapticsEnabled = false,
+                    onMediaPrev = { prevCount++ },
+                    onMediaNext = { nextCount++ },
+                    onMediaPause = { pauseCount++ },
+                    onMediaPlay = { playCount++ },
+                    onExit = { exitCount++ }
+                )
+            }
+        }
+
+        // 1. Initial sleeping state: completely black, no visible controls or track text
+        composeTestRule.mainClock.advanceTimeBy(100L)
+        composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("phantom_overlay_symbol").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithTag("phantom_wake_panel").fetchSemanticsNodes().isEmpty())
+
+        // 2. Swipe Left -> Previous track with self-drawing animated glyph
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput { swipeLeft() }
+        composeTestRule.mainClock.advanceTimeBy(450L)
+        testScope.runCurrent()
+        composeTestRule.waitForIdle()
+        assertEquals(1, prevCount)
+        composeTestRule.onNodeWithTag("phantom_animated_glyph").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PREVIOUS").assertIsDisplayed()
+
+        // 3. Rapid Swipe Right -> Next track (restarts timer & self-drawing animation without freezing)
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput { swipeRight() }
+        composeTestRule.mainClock.advanceTimeBy(450L)
+        testScope.runCurrent()
+        composeTestRule.waitForIdle()
+        assertEquals(1, nextCount)
+        composeTestRule.onNodeWithTag("phantom_animated_glyph").assertIsDisplayed()
+        composeTestRule.onNodeWithText("NEXT").assertIsDisplayed()
+
+        // 4. Swipe Up -> Pause
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput { swipeUp() }
+        composeTestRule.mainClock.advanceTimeBy(450L)
+        testScope.runCurrent()
+        composeTestRule.waitForIdle()
+        assertEquals(1, pauseCount)
+        composeTestRule.onNodeWithTag("phantom_animated_glyph").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PAUSED").assertIsDisplayed()
+
+        // 5. Swipe Down -> Resume
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput { swipeDown() }
+        composeTestRule.mainClock.advanceTimeBy(450L)
+        testScope.runCurrent()
+        composeTestRule.waitForIdle()
+        assertEquals(1, playCount)
+        composeTestRule.onNodeWithTag("phantom_animated_glyph").assertIsDisplayed()
+        composeTestRule.onNodeWithText("RESUMED").assertIsDisplayed()
+
+        // 6. Auto-sleep returns completely black after timeout + fade-out
+        testScope.advanceTimeBy(2600L)
+        testScope.runCurrent()
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        assertFalse(controller.state.value.isAwake)
+        assertTrue(composeTestRule.onAllNodesWithTag("phantom_overlay_symbol").fetchSemanticsNodes().isEmpty())
+
+        // 7. Double Tap -> Briefly wakes minimal music interface, then fades back to black
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            doubleClick(position = Offset(centerX, centerY))
+        }
+        composeTestRule.mainClock.advanceTimeBy(300L)
+        testScope.runCurrent()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("phantom_wake_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("phantom_mode_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Midnight Sub").assertIsDisplayed()
+
+        testScope.advanceTimeBy(2900L)
+        testScope.runCurrent()
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        assertFalse(controller.state.value.isAwake)
+        assertTrue(composeTestRule.onAllNodesWithTag("phantom_wake_panel").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `screenOffReceiver triggers phantom callbacks strictly on sleep and unlock`() {
+        var screenOffCalls = 0
+        var screenOnCalls = 0
+        var unlockCalls = 0
+        val receiver = com.example.phantom.PhantomScreenOffReceiver(
+            onScreenOff = { screenOffCalls++ },
+            onScreenOn = { screenOnCalls++ },
+            onUserUnlocked = { unlockCalls++ }
+        )
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
+        receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_SCREEN_ON))
+        receiver.onReceive(context, android.content.Intent(android.content.Intent.ACTION_USER_PRESENT))
+
+        assertEquals(1, screenOffCalls)
+        assertEquals(1, screenOnCalls)
+        assertEquals(1, unlockCalls)
+    }
+}
