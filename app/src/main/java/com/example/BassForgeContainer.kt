@@ -88,6 +88,8 @@ class BassForgeContainer(context: Context) {
     }
     private val _phantomAutoEnterInApp = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val phantomAutoEnterInApp: SharedFlow<Unit> = _phantomAutoEnterInApp.asSharedFlow()
+    private val _phantomAutoExitInApp = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val phantomAutoExitInApp: SharedFlow<Unit> = _phantomAutoExitInApp.asSharedFlow()
 
     val phantomInactivityScheduler = PhantomInactivityScheduler(
         scope = appScope,
@@ -134,6 +136,8 @@ class BassForgeContainer(context: Context) {
     private var isPhantomInAppRoute: Boolean = false
     @Volatile
     private var isInactivityPhantomActive: Boolean = false
+    @Volatile
+    private var pendingInAppFromInactivity: Boolean = false
     @Volatile
     private var suppressSleepTriggerUntilMs: Long = 0L
     @Volatile
@@ -369,6 +373,7 @@ class BassForgeContainer(context: Context) {
                 }
                 ensureForegroundServiceIfEnabled()
                 syncExternalEffectsIfNeeded()
+                updatePhantomInactivityMonitoring()
             }
         }
 
@@ -411,6 +416,7 @@ class BassForgeContainer(context: Context) {
     fun markUiForeground(foreground: Boolean) {
         audioVisualizer.isUiForeground = foreground
         lastUiForegroundMs = SystemClock.elapsedRealtime()
+        updatePhantomInactivityMonitoring()
     }
 
     fun notifyUserActivity() {
@@ -425,7 +431,10 @@ class BassForgeContainer(context: Context) {
     fun setInAppPhantomOpen(open: Boolean) {
         isPhantomInAppRoute = open
         isPhantomScreenActive = open || isPhantomActivityShowing
-        if (!open && !isPhantomActivityShowing) {
+        if (open) {
+            isInactivityPhantomActive = pendingInAppFromInactivity
+            pendingInAppFromInactivity = false
+        } else if (!isPhantomActivityShowing) {
             isInactivityPhantomActive = false
         }
         updatePhantomInactivityMonitoring()
@@ -445,6 +454,7 @@ class BassForgeContainer(context: Context) {
         isPhantomInAppRoute = false
         isPhantomScreenActive = false
         isInactivityPhantomActive = false
+        pendingInAppFromInactivity = false
         phantomModeController.reset()
         updatePhantomInactivityMonitoring()
     }
@@ -467,8 +477,8 @@ class BassForgeContainer(context: Context) {
         sleepLaunchJob?.cancel()
         acquireSleepHandoffWakeLock()
         sleepLaunchJob = appScope.launch {
-            // Allow PowerManagerService.goToSleep() to settle before presenting lockscreen surface
-            delay(170L)
+            // Allow PowerManagerService.goToSleep() & Keyguard lock transition to settle on TECNO/HiOS
+            delay(300L)
             if (!isAppOpened || !phantomSleepTriggerCached) {
                 releaseSleepHandoffWakeLock()
                 return@launch
@@ -484,7 +494,7 @@ class BassForgeContainer(context: Context) {
                     keepTouchBlack = keepTouchBlack
                 )
             }
-            delay(350L)
+            delay(400L)
             releaseSleepHandoffWakeLock()
         }
     }
@@ -498,7 +508,7 @@ class BassForgeContainer(context: Context) {
                 "BassForgeX:PhantomSleepHandoff"
             ).apply {
                 setReferenceCounted(false)
-                acquire(1500L)
+                acquire(2000L)
             }
         }
     }
@@ -512,15 +522,20 @@ class BassForgeContainer(context: Context) {
 
     @Suppress("DEPRECATION")
     fun onPhantomDismissedByPower() {
+        val wasInAppRoute = isPhantomInAppRoute
         sleepLaunchJob?.cancel()
         releaseSleepHandoffWakeLock()
         isPhantomActivityShowing = false
         isPhantomInAppRoute = false
         isPhantomScreenActive = false
         isInactivityPhantomActive = false
-        suppressSleepTriggerUntilMs = SystemClock.elapsedRealtime() + 2600L
+        pendingInAppFromInactivity = false
+        suppressSleepTriggerUntilMs = SystemClock.elapsedRealtime() + 2800L
         phantomInactivityScheduler.pause()
         phantomBackgroundTouchWatcher?.detach()
+        if (wasInAppRoute) {
+            _phantomAutoExitInApp.tryEmit(Unit)
+        }
         // Pulse a brief wakeup so pressing Power while Phantom Mode is active dismisses Phantom Mode
         // instead of leaving the phone asleep; pressing Power again when Phantom Mode is OFF sleeps normally.
         runCatching {
@@ -531,12 +546,12 @@ class BassForgeContainer(context: Context) {
                 "BassForgeX:PhantomPowerDismissWake"
             ).apply {
                 setReferenceCounted(false)
-                acquire(650L)
+                acquire(1200L)
             }
         }
         powerResumeJob?.cancel()
         powerResumeJob = appScope.launch {
-            delay(950L)
+            delay(1300L)
             updatePhantomInactivityMonitoring()
         }
     }
@@ -548,18 +563,25 @@ class BassForgeContainer(context: Context) {
         powerDismissWakeLock = null
     }
 
+    private fun isInactivityMonitoringEligible(): Boolean {
+        if (!isAppOpened || !phantomAutoInactivityCached) return false
+        val systemMusic = runCatching { systemAudioManager?.isMusicActive == true }.getOrDefault(false)
+        return bassDspProcessor.state.value.isEnabled ||
+            mediaSessionManager.state.value.isPlaying ||
+            systemMusic ||
+            audioVisualizer.isUiForeground
+    }
+
     private fun updatePhantomInactivityMonitoring() {
-        val engineActive = bassDspProcessor.state.value.isEnabled
-        val canMonitor = isAppOpened &&
-            engineActive &&
-            phantomAutoInactivityCached &&
+        val eligible = isInactivityMonitoringEligible()
+        val canMonitor = eligible &&
             !isPhantomScreenActive &&
             !PhantomCapabilityProbe.isDeviceAsleep(appContext) &&
             !PhantomCapabilityProbe.isDeviceLocked(appContext)
 
         if (!canMonitor) {
             phantomBackgroundTouchWatcher?.detach()
-            if (!isAppOpened || !engineActive || !phantomAutoInactivityCached) {
+            if (!isAppOpened || !eligible || !phantomAutoInactivityCached) {
                 phantomInactivityScheduler.stop()
             } else {
                 phantomInactivityScheduler.pause()
@@ -582,9 +604,7 @@ class BassForgeContainer(context: Context) {
     }
 
     private fun onPhantomInactivityTimeout() {
-        val shouldTrigger = isAppOpened &&
-            bassDspProcessor.state.value.isEnabled &&
-            phantomAutoInactivityCached &&
+        val shouldTrigger = isInactivityMonitoringEligible() &&
             !isPhantomScreenActive &&
             !PhantomCapabilityProbe.isDeviceAsleep(appContext) &&
             !PhantomCapabilityProbe.isDeviceLocked(appContext)
@@ -597,6 +617,7 @@ class BassForgeContainer(context: Context) {
         if (PhantomCapabilityProbe.canDrawOverlays(appContext)) {
             PhantomGestureActivity.launchForInactivity(appContext)
         } else if (audioVisualizer.isUiForeground) {
+            pendingInAppFromInactivity = true
             _phantomAutoEnterInApp.tryEmit(Unit)
         } else {
             // Without overlay permission Android restricts background launches; stay armed for next touch/foreground

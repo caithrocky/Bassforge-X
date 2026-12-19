@@ -429,4 +429,127 @@ class PhantomModeTest {
         com.example.phantom.PhantomGestureActivity.launchForSleep(context, fromSensorWake = false, keepTouchBlack = true)
         com.example.phantom.PhantomGestureActivity.launchForInactivity(context)
     }
+
+    @Test
+    fun `edge brush filter blocks side fingerprint bezel drags while allowing full swipes`() {
+        val width = 1080f
+        // Thumb sliding rightward onto right-edge power/fingerprint sensor (86% -> 99%, dx = +140px)
+        assertTrue(
+            PhantomGestureClassifier.shouldIgnoreEdgeBrush(
+                startX = width * 0.86f,
+                endX = width * 0.99f,
+                totalDx = width * 0.13f,
+                containerWidthPx = width
+            )
+        )
+        // Left bezel palm brush
+        assertTrue(
+            PhantomGestureClassifier.shouldIgnoreEdgeBrush(
+                startX = width * 0.02f,
+                endX = width * 0.14f,
+                totalDx = width * 0.12f,
+                containerWidthPx = width
+            )
+        )
+        // Genuine swipe from middle across to right edge must NOT be ignored
+        assertFalse(
+            PhantomGestureClassifier.shouldIgnoreEdgeBrush(
+                startX = width * 0.35f,
+                endX = width * 0.92f,
+                totalDx = width * 0.57f,
+                containerWidthPx = width
+            )
+        )
+    }
+
+    @Test
+    fun `phantom screen ignores right-edge fingerprint brushes and unlocking touches`() {
+        var nextCount = 0
+        var exitCount = 0
+        var unlocking = false
+        val testScope = TestScope()
+        val controller = PhantomModeController(scope = testScope)
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.setContent {
+            BassForgeTheme {
+                PhantomModeScreen(
+                    controller = controller,
+                    capabilityReport = PhantomCapabilityReport(support = PhantomHardwareSupport.OEM_RESTRICTED),
+                    externalMediaState = ExternalMediaSessionState(isPlaying = true, hasActiveSession = true),
+                    bassState = BassEngineState(isEnabled = true),
+                    hapticsEnabled = false,
+                    isUnlocking = { unlocking },
+                    onMediaPrev = {},
+                    onMediaNext = { nextCount++ },
+                    onMediaPause = {},
+                    onMediaPlay = {},
+                    onExit = { exitCount++ }
+                )
+            }
+        }
+
+        // Right-edge short thumb brush toward side fingerprint sensor must NOT trigger Next
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            down(Offset(width * 0.87f, centerY))
+            moveTo(Offset(width * 0.99f, centerY))
+            up()
+        }
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        testScope.runCurrent()
+        assertEquals(0, nextCount)
+
+        // Multi-touch grip while unlocking must NOT trigger Next
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            down(0, Offset(width * 0.3f, centerY))
+            down(1, Offset(width * 0.88f, centerY))
+            moveTo(0, Offset(width * 0.92f, centerY))
+            up(0)
+            up(1)
+        }
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        testScope.runCurrent()
+        assertEquals(0, nextCount)
+
+        // Mid-unlock swipe aborts Next and exits cleanly
+        unlocking = true
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput { swipeRight() }
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        testScope.runCurrent()
+        assertEquals(0, nextCount)
+        assertEquals(1, exitCount)
+    }
+
+    @Test
+    fun `PhantomGestureActivity survives initial screen-off broadcast and dismisses on unlock even from inactivity`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sleepIntent = com.example.phantom.PhantomGestureActivity.createSleepIntent(
+            context = context,
+            fromSensorWake = false,
+            keepTouchBlack = true
+        )
+        val sleepController = org.robolectric.Robolectric.buildActivity(
+            com.example.phantom.PhantomGestureActivity::class.java,
+            sleepIntent
+        ).create().start().resume()
+        val sleepActivity = sleepController.get()
+
+        // Immediate/delayed initial ACTION_SCREEN_OFF during sleep settle window must NOT kill activity
+        sleepActivity.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse("Initial sleep broadcast must not terminate PhantomGestureActivity", sleepActivity.isFinishing)
+
+        // Also test inactivity-launched PhantomGestureActivity dismisses if device unlocks (e.g. via fingerprint)
+        val inactivityIntent = com.example.phantom.PhantomGestureActivity.createInactivityIntent(context)
+        val inactController = org.robolectric.Robolectric.buildActivity(
+            com.example.phantom.PhantomGestureActivity::class.java,
+            inactivityIntent
+        ).create().start().resume()
+        val inactActivity = inactController.get()
+        assertFalse(inactActivity.isFinishing)
+
+        inactActivity.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_USER_PRESENT))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue("Fingerprint/user unlock must dismiss inactivity PhantomGestureActivity cleanly", inactActivity.isFinishing)
+    }
 }

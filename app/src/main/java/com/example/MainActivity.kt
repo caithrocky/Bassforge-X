@@ -162,6 +162,14 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        vm.phantomAutoExitInApp.collect {
+            if (navController.currentDestination?.route == "phantom") {
+                navController.popBackStack()
+            }
+        }
+    }
+
     val navigateTo: (BassForgeRoute) -> Unit = { target ->
         navController.navigate(target.route) {
             popUpTo(navController.graph.findStartDestination().id) {

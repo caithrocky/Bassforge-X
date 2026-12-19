@@ -667,6 +667,9 @@ fun HomeScreen(
                     }
                 }
 
+                val homeContext = androidx.compose.ui.platform.LocalContext.current
+                val overlayReady = com.example.phantom.PhantomCapabilityProbe.canDrawOverlays(homeContext)
+
                 Spacer(Modifier.height(12.dp))
                 Surface(
                     onClick = onNavigateToPhantomMode,
@@ -704,14 +707,11 @@ fun HomeScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val overlayReady = com.example.phantom.PhantomCapabilityProbe.canDrawOverlays(
-                                    androidx.compose.ui.platform.LocalContext.current
-                                )
                                 Text(
                                     text = if (overlayReady) {
                                         "Lockscreen & sleep gestures • Wave/lift wake • Glowing white signs"
                                     } else {
-                                        "Tap Settings -> Allow Overlay so Sleep Phantom launches over other apps"
+                                        "Allow Overlay so background timer & screen-off launch Phantom Mode"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (overlayReady) TextMuted else SignalAmber,
@@ -725,6 +725,43 @@ fun HomeScreen(
                             contentDescription = null,
                             tint = CyanAccent.copy(alpha = 0.8f),
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (!overlayReady) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        onClick = {
+                            runCatching {
+                                homeContext.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        android.net.Uri.parse("package:${homeContext.packageName}")
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.onFailure {
+                                runCatching {
+                                    homeContext.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = ConsoleRecess,
+                        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("home_allow_overlay_button")
+                    ) {
+                        Text(
+                            text = "Tap to Allow Overlay (Required for background timer & screen-off Phantom Mode)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalAmber,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }

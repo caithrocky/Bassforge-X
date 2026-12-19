@@ -41,6 +41,10 @@ class PhantomGestureActivity : ComponentActivity() {
     private var createdAtMs = 0L
     private var dismissedByPower = false
     private var dismissNotified = false
+    private var wasKeyguardLocked = false
+    private var hasHadWindowFocus = false
+    @Volatile
+    private var unlockingInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,21 +79,23 @@ class PhantomGestureActivity : ComponentActivity() {
 
         screenReceiver = PhantomScreenOffReceiver(
             onScreenOff = {
+                val elapsedSinceCreate = android.os.SystemClock.elapsedRealtime() - createdAtMs
                 if (isFromInactivity) {
                     // User pressed Power while Phantom Mode was shown after inactivity:
                     // Disable Phantom Mode only and pulse a brief wakeup so the phone does not stay asleep.
-                    dismissedByPower = true
-                    dismissNotified = true
-                    container.phantomModeController.reset()
-                    releaseBriefWakeLock()
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    container.onPhantomDismissedByPower()
-                    finish()
+                    if (elapsedSinceCreate > 400L) {
+                        dismissedByPower = true
+                        dismissNotified = true
+                        container.phantomModeController.reset()
+                        releaseBriefWakeLock()
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        container.onPhantomDismissedByPower()
+                        finish()
+                    }
                 } else {
                     container.phantomModeController.sleepNow()
-                    // Ignore delayed initial ACTION_SCREEN_OFF within 450ms of launching into pure-black sleep
-                    val elapsedSinceCreate = android.os.SystemClock.elapsedRealtime() - createdAtMs
-                    if (keepTouchBlack && elapsedSinceCreate > 450L) {
+                    // Ignore delayed initial ACTION_SCREEN_OFF within 1800ms of launching into pure-black sleep
+                    if (keepTouchBlack && elapsedSinceCreate > 1800L && (hasHadWindowFocus || elapsedSinceCreate > 2600L)) {
                         // User explicitly pressed Power on the pure-black Phantom sleep surface -> blank hardware panel
                         dismissedByPower = true
                         dismissNotified = true
@@ -97,20 +103,13 @@ class PhantomGestureActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         container.onSleepPhantomPowerOffRequested()
                         finish()
-                    } else {
+                    } else if (!keepTouchBlack && elapsedSinceCreate > 1800L) {
                         releaseBriefWakeLock()
                     }
                 }
             },
             onUserUnlocked = {
-                if (!isFromInactivity) {
-                    dismissNotified = true
-                    container.phantomModeController.reset()
-                    releaseBriefWakeLock()
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    container.onPhantomDismissed()
-                    finish()
-                }
+                updateLockStateAndDismissIfUnlocked(forceDismissOnUnlock = true)
             }
         ).also { it.register(this) }
 
@@ -127,8 +126,14 @@ class PhantomGestureActivity : ComponentActivity() {
                 keepTouchBlack = shouldKeepOn
                 if (shouldKeepOn) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (!isFromInactivity && briefWakeLock?.isHeld != true) {
+                        pulseWakeScreenBriefly(holdMs = 300_000L)
+                    }
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (!isFromInactivity) {
+                        releaseBriefWakeLock()
+                    }
                 }
             }
 
@@ -140,6 +145,7 @@ class PhantomGestureActivity : ComponentActivity() {
                     bassState = bassState,
                     hapticsEnabled = appSettings.phantomHapticsEnabled,
                     sleepArmedOnly = !isFromInactivity,
+                    isUnlocking = { unlockingInProgress },
                     onMediaPrev = { container.mediaSessionManager.skipToPrevious() },
                     onMediaNext = { container.mediaSessionManager.skipToNext() },
                     onMediaPause = { container.mediaSessionManager.pause() },
@@ -177,7 +183,10 @@ class PhantomGestureActivity : ComponentActivity() {
         isFromSleepTrigger = launchIntent.getBooleanExtra(EXTRA_FROM_SLEEP_TRIGGER, false)
         keepTouchBlack = launchIntent.getBooleanExtra(EXTRA_KEEP_TOUCH_BLACK, false)
         val fromSensorWake = launchIntent.getBooleanExtra(EXTRA_FROM_SENSOR_WAKE, false)
-        val shouldWakePanel = fromSensorWake || keepTouchBlack
+        val shouldWakePanel = !isFromInactivity && (fromSensorWake || keepTouchBlack)
+        wasKeyguardLocked = PhantomCapabilityProbe.isDeviceLocked(this)
+        unlockingInProgress = false
+        hasHadWindowFocus = false
 
         configureLockscreenWindow(
             showWhenLocked = !isFromInactivity,
@@ -189,13 +198,42 @@ class PhantomGestureActivity : ComponentActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         if (shouldWakePanel) {
-            pulseWakeScreenBriefly(holdMs = if (fromSensorWake && !keepTouchBlack) 4200L else 1200L)
+            pulseWakeScreenBriefly(holdMs = if (keepTouchBlack) 300_000L else 4500L)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (updateLockStateAndDismissIfUnlocked()) return
         (applicationContext as? BassForgeApplication)?.container?.setPhantomScreenActive(true, fromInactivity = isFromInactivity)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hasHadWindowFocus = true
+        }
+        updateLockStateAndDismissIfUnlocked()
+    }
+
+    private fun updateLockStateAndDismissIfUnlocked(forceDismissOnUnlock: Boolean = false): Boolean {
+        if (isFinishing || isDestroyed) return true
+        val currentlyLocked = PhantomCapabilityProbe.isDeviceLocked(this)
+        if (currentlyLocked) {
+            wasKeyguardLocked = true
+        }
+        if ((forceDismissOnUnlock || wasKeyguardLocked) && !currentlyLocked) {
+            unlockingInProgress = true
+            dismissNotified = true
+            val container = (applicationContext as? BassForgeApplication)?.container
+            container?.phantomModeController?.reset()
+            releaseBriefWakeLock()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            container?.onPhantomDismissed()
+            finish()
+            return true
+        }
+        return false
     }
 
     override fun onDestroy() {
@@ -233,7 +271,7 @@ class PhantomGestureActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun pulseWakeScreenBriefly(holdMs: Long = 4200L) {
+    private fun pulseWakeScreenBriefly(holdMs: Long = 4500L) {
         runCatching {
             releaseBriefWakeLock()
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
@@ -329,7 +367,7 @@ class PhantomGestureActivity : ComponentActivity() {
                         "BassForgeX:PhantomPreLaunchWake"
                     )?.apply {
                         setReferenceCounted(false)
-                        acquire(1800L)
+                        acquire(2200L)
                     }
                 }
             }
@@ -342,6 +380,21 @@ class PhantomGestureActivity : ComponentActivity() {
                 }
                 opts.toBundle()
             }.getOrNull()
+
+            // When SYSTEM_ALERT_WINDOW is granted, Android 14 explicitly exempts direct startActivity
+            // from background activity launch restrictions (including HiOS/Transsion background guards).
+            val hasOverlayExempt = PhantomCapabilityProbe.canDrawOverlays(context)
+            if (hasOverlayExempt) {
+                val launchedDirectly = runCatching {
+                    if (optionsBundle != null) {
+                        context.startActivity(intent, optionsBundle)
+                    } else {
+                        context.startActivity(intent)
+                    }
+                    true
+                }.getOrDefault(false)
+                if (launchedDirectly) return
+            }
 
             val sentViaPendingIntent = runCatching {
                 val pi = PendingIntent.getActivity(

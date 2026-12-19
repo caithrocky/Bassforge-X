@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -81,6 +82,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.BassEngineState
 import com.example.domain.model.ExternalMediaSessionState
+import com.example.phantom.PhantomCapabilityProbe
 import com.example.phantom.PhantomCapabilityReport
 import com.example.phantom.PhantomGesture
 import com.example.phantom.PhantomGestureClassifier
@@ -111,6 +113,7 @@ fun PhantomModeScreen(
     bassState: BassEngineState,
     hapticsEnabled: Boolean,
     sleepArmedOnly: Boolean = false,
+    isUnlocking: () -> Boolean = { false },
     onMediaPrev: () -> Unit,
     onMediaNext: () -> Unit,
     onMediaPause: () -> Unit,
@@ -123,20 +126,22 @@ fun PhantomModeScreen(
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
 
-    val minSwipePx = with(density) { 52.dp.toPx() }
+    val minSwipePx = with(density) { 80.dp.toPx() }
     val currentOnPrev by rememberUpdatedState(onMediaPrev)
     val currentOnNext by rememberUpdatedState(onMediaNext)
     val currentOnPause by rememberUpdatedState(onMediaPause)
     val currentOnPlay by rememberUpdatedState(onMediaPlay)
     val currentOnExit by rememberUpdatedState(onExit)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val currentIsUnlocking by rememberUpdatedState(isUnlocking)
 
-    // System bars, lockscreen visibility & ultra-low brightness lifecycle hygiene (no permanent wake locks)
+    // System bars, lockscreen visibility, ultra-low brightness & pure-black touch-awake hygiene
     DisposableEffect(view, sleepArmedOnly) {
         val activity = context.findActivity()
         val window = activity?.window
         val originalBrightness = window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val hadKeepScreenOn = ((window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
 
         if (sleepArmedOnly && activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
@@ -147,6 +152,9 @@ fun PhantomModeScreen(
             ctrl.hide(WindowInsetsCompat.Type.systemBars())
         }
         window?.let { win ->
+            if (!sleepArmedOnly) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
             val lp = win.attributes
             lp.screenBrightness = 0.01f
             win.attributes = lp
@@ -159,6 +167,9 @@ fun PhantomModeScreen(
             }
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
             window?.let { win ->
+                if (!hadKeepScreenOn) {
+                    win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
                 val lp = win.attributes
                 lp.screenBrightness = originalBrightness
                 win.attributes = lp
@@ -221,34 +232,62 @@ fun PhantomModeScreen(
             .fillMaxSize()
             .background(Color.Black)
             .testTag("phantom_screen_root")
-            .pointerInput(minSwipePx) {
+            .pointerInput(minSwipePx, sleepArmedOnly) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val lockedAtDown = sleepArmedOnly && PhantomCapabilityProbe.isDeviceLocked(context)
                     val startPos = down.position
                     val downTimeMs = down.uptimeMillis
                     var latestPos = startPos
                     var latestTimeMs = downTimeMs
                     var dragged = false
+                    var multiTouchOrCancelled = false
                     val touchSlop = viewConfiguration.touchSlop
 
                     while (true) {
                         val event = awaitPointerEvent()
+                        if (event.changes.size > 1) {
+                            multiTouchOrCancelled = true
+                        }
                         val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
+                        if (change == null) {
+                            multiTouchOrCancelled = true
+                            break
+                        }
                         latestPos = change.position
                         latestTimeMs = change.uptimeMillis
                         if (!dragged && hypot(latestPos.x - startPos.x, latestPos.y - startPos.y) > touchSlop) {
                             dragged = true
                         }
-                        if (!change.pressed) break
+                        if (!change.pressed) {
+                            if (!change.changedToUpIgnoreConsumed()) {
+                                multiTouchOrCancelled = true
+                            }
+                            break
+                        }
                     }
 
-                    if (dragged) {
+                    val unlockedMidGesture = currentIsUnlocking() ||
+                        (lockedAtDown && !PhantomCapabilityProbe.isDeviceLocked(context))
+
+                    if (unlockedMidGesture || multiTouchOrCancelled) {
+                        lastTapUpMs = 0L
+                        if (unlockedMidGesture) {
+                            currentOnExit()
+                        }
+                    } else if (dragged) {
                         val dx = latestPos.x - startPos.x
                         val dy = latestPos.y - startPos.y
-                        PhantomGestureClassifier.classifySwipe(dx, dy, minSwipePx)?.let { gesture ->
-                            handleGesture(gesture)
+                        val isBezelBrush = PhantomGestureClassifier.shouldIgnoreEdgeBrush(
+                            startX = startPos.x,
+                            endX = latestPos.x,
+                            totalDx = dx,
+                            containerWidthPx = size.width.toFloat()
+                        )
+                        if (!isBezelBrush) {
+                            PhantomGestureClassifier.classifySwipe(dx, dy, minSwipePx)?.let { gesture ->
+                                handleGesture(gesture)
+                            }
                         }
                         lastTapUpMs = 0L
                     } else {

@@ -377,9 +377,29 @@ class PhantomScreenOffReceiver(
 
 /**
  * Pure gesture classifier converting a single drag delta into a PhantomGesture.
- * Uses a minimum swipe threshold so light resting taps never trigger track changes.
+ * Uses a minimum swipe threshold so light resting taps never trigger track changes,
+ * and rejects short drags confined to the outer left/right edge strip where
+ * side-mounted fingerprint sensors (e.g. TECNO KL4 Power/Fingerprint key) sit.
  */
 object PhantomGestureClassifier {
+    private const val EDGE_STRIP_RATIO = 0.16f
+    private const val MIN_CROSS_BEZEL_SWIPE_RATIO = 0.28f
+
+    fun shouldIgnoreEdgeBrush(
+        startX: Float,
+        endX: Float,
+        totalDx: Float,
+        containerWidthPx: Float
+    ): Boolean {
+        if (containerWidthPx <= 0f) return false
+        val rightEdgeStart = containerWidthPx * (1f - EDGE_STRIP_RATIO)
+        val leftEdgeEnd = containerWidthPx * EDGE_STRIP_RATIO
+        val confinedToRightEdge = startX >= rightEdgeStart && endX >= rightEdgeStart
+        val confinedToLeftEdge = startX <= leftEdgeEnd && endX <= leftEdgeEnd
+        return (confinedToRightEdge || confinedToLeftEdge) &&
+            abs(totalDx) < containerWidthPx * MIN_CROSS_BEZEL_SWIPE_RATIO
+    }
+
     fun classifySwipe(
         totalDx: Float,
         totalDy: Float,

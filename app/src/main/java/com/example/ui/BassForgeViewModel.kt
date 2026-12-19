@@ -39,6 +39,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     val phantomModeController = container.phantomModeController
     val phantomCapabilityReport = container.phantomCapabilityReport
     val phantomAutoEnterInApp = container.phantomAutoEnterInApp
+    val phantomAutoExitInApp = container.phantomAutoExitInApp
 
     val savedProfiles: StateFlow<List<SpeakerProfile>> = container.speakerProfileManager.allProfiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
