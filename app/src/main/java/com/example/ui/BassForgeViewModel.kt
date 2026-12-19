@@ -191,6 +191,18 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setPhantomKeepTouchAwakeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomKeepTouchAwakeEnabled(enabled)
+        }
+    }
+
+    fun setPhantomSensorWakeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomSensorWakeEnabled(enabled)
+        }
+    }
+
     fun hasRecordAudioPermission(): Boolean = container.audioVisualizer.hasRecordAudioPermission()
 
     fun resetAllAppSettings() {

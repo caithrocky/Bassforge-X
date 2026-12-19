@@ -151,14 +151,19 @@ class AudioCompatibilityManager(
                     "BassEngine active ($sessionLabel): safe Equalizer + BassBoost + 350Hz vocal clearance."
                 }
             AudioProcessingMode.SESSION_EFFECT_ONLY ->
-                "AudioEffect HAL ready ($sessionLabel) on ${Build.MANUFACTURER} ${Build.MODEL}."
+                "AudioEffect HAL ready ($sessionLabel) on ${com.example.phantom.PhantomCapabilityProbe.formatDeviceName(Build.MANUFACTURER, Build.MODEL)}."
             AudioProcessingMode.HARDWARE_UNSUPPORTED ->
                 "System AudioEffect HAL unavailable on ${Build.MODEL}."
         }
 
+        val cleanMfg = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
+        val cleanModel = if (Build.MODEL.startsWith(cleanMfg, ignoreCase = true) && cleanMfg.isNotBlank()) {
+            Build.MODEL.removePrefix(cleanMfg).trim().ifBlank { Build.MODEL }
+        } else Build.MODEL
+
         _report.value = AudioCompatibilityReport(
-            deviceManufacturer = Build.MANUFACTURER.replaceFirstChar { it.uppercase() },
-            deviceModel = Build.MODEL,
+            deviceManufacturer = cleanMfg,
+            deviceModel = cleanModel,
             androidVersion = Build.VERSION.RELEASE ?: "Unknown",
             apiLevel = Build.VERSION.SDK_INT,
             processingMode = mode,

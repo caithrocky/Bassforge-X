@@ -6,9 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,25 +49,40 @@ data class PhantomCapabilityReport(
     val hasProximitySensor: Boolean = false,
     val hasSignificantMotionSensor: Boolean = false,
     val detectedWakeSensors: List<String> = emptyList(),
-    val summary: String = "Standard Android restricts third-party apps from reading kernel touchscreen input while the display is physically off. Phantom Mode arms automatically when the screen turns off using a pure black lockscreen gesture surface and closes once you unlock."
+    val summary: String = "Uses Android's lockscreen overlay, pure-black OLED sleep mode, and real wake sensors so music gestures work while locked without root."
 ) {
+    val displayDeviceName: String
+        get() = PhantomCapabilityProbe.formatDeviceName(manufacturer, model)
+
     val activeModeLabel: String
         get() = when (support) {
-            PhantomHardwareSupport.OEM_RESTRICTED -> "Screen-Off Lockscreen Surface (OEM Gesture Driver Restricted)"
-            PhantomHardwareSupport.SOFTWARE_ALTERNATIVE -> "Screen-Off Lockscreen Surface (Android-Compatible Alternative)"
+            PhantomHardwareSupport.OEM_RESTRICTED -> "Lockscreen + Sensor Wake Ready ($displayDeviceName)"
+            PhantomHardwareSupport.SOFTWARE_ALTERNATIVE -> "Lockscreen + Black-Screen Sleep Mode ($displayDeviceName)"
         }
+
+    fun statusBadge(overlayGranted: Boolean): String = if (overlayGranted) {
+        "READY • OVERLAY ON"
+    } else {
+        "ALLOW OVERLAY"
+    }
 }
 
 /**
- * Probes the device honestly for screen-off gesture indicators and wake sensors.
- * Standard Android does not expose raw screen-off capacitive touch to third-party apps;
- * true kernel-level screen-off gestures (e.g., Infinix HiOS Music Gesture) are gated
- * inside OEM system firmware. This probe distinguishes OEM-present/restricted hardware
- * from generic devices without ever claiming unsupported kernel access.
+ * Probes the device honestly for screen-off gesture indicators, wake sensors,
+ * and overlay permission status (`SYSTEM_ALERT_WINDOW`) needed on Android 10-14
+ * to launch Phantom Mode over the lockscreen when the screen turns off.
  */
 object PhantomCapabilityProbe {
     private val oemGestureKeywords = listOf("infinix", "tecno", "itel", "oneplus", "oppo", "realme", "vivo", "xiaomi", "redmi")
     private val wakeSensorKeywords = listOf("gesture", "wake", "tap", "pocket", "pickup", "glance", "tilt")
+
+    fun formatDeviceName(manufacturer: String, model: String): String {
+        val mfg = manufacturer.trim()
+        val mod = model.trim()
+        if (mfg.isBlank()) return mod.ifBlank { "Android Device" }
+        if (mod.isBlank()) return mfg
+        return if (mod.startsWith(mfg, ignoreCase = true)) mod else "$mfg $mod"
+    }
 
     fun probe(context: Context): PhantomCapabilityReport {
         val mfgRaw = Build.MANUFACTURER.orEmpty().lowercase()
@@ -94,14 +115,15 @@ object PhantomCapabilityProbe {
 
         val displayMfg = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }.ifBlank { "Android" }
         val displayModel = Build.MODEL.orEmpty()
+        val cleanName = formatDeviceName(displayMfg, displayModel)
 
         val summary = when {
             isTranssion ->
-                "$displayMfg $displayModel supports system-level screen-off gestures in OS settings, but Android blocks third-party apps from reading raw touch while the panel is powered off. Phantom Mode arms automatically when the screen turns off over the lockscreen, renders dynamic self-drawing signs on pure black, and closes when you unlock."
+                "$cleanName locks raw screen-off touch inside HiOS firmware, so BASSFORGE X uses Display over other apps, pure-black OLED sleep mode, and real proximity/motion wake sensors to give you non-root gestures right on the locked screen."
             oemRestricted ->
-                "Vendor gesture/wake hardware detected on $displayMfg $displayModel, but raw screen-off touch is restricted to system firmware. Phantom Mode arms automatically when the phone sleeps using a pure black lockscreen surface and exits once unlocked."
+                "$cleanName restricts raw screen-off touch to system firmware. BASSFORGE X uses Display over other apps, pure-black lockscreen sleep mode, and real wake sensors so gestures work seamlessly while locked."
             else ->
-                "No public screen-off touch API is exposed on $displayMfg $displayModel. Phantom Mode arms automatically on screen-off with a pure black lockscreen surface that draws dynamic signs for ~2.5s and exits automatically when you unlock."
+                "On $cleanName, BASSFORGE X uses Display over other apps, pure-black lockscreen sleep mode, and wake sensors to run glowing-white self-drawing gestures while locked."
         }
 
         return PhantomCapabilityReport(
@@ -116,6 +138,10 @@ object PhantomCapabilityProbe {
         )
     }
 
+    fun canDrawOverlays(context: Context): Boolean {
+        return runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+    }
+
     fun isDeviceAsleep(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return !pm.isInteractive
@@ -125,6 +151,108 @@ object PhantomCapabilityProbe {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
         return km.isKeyguardLocked
     }
+}
+
+/**
+ * Pure filter logic for proximity wave & lift-wake triggers so pocket presses
+ * and rapid vibrations never falsely illuminate the locked screen.
+ */
+object PhantomSensorWakeFilter {
+    const val MIN_WAVE_COVER_MS = 120L
+    const val MAX_WAVE_COVER_MS = 950L
+    const val WAKE_COOLDOWN_MS = 1800L
+
+    fun shouldTriggerWaveWake(
+        coverDurationMs: Long,
+        timeSinceLastWakeMs: Long
+    ): Boolean {
+        if (timeSinceLastWakeMs < WAKE_COOLDOWN_MS) return false
+        return coverDurationMs in MIN_WAVE_COVER_MS..MAX_WAVE_COVER_MS
+    }
+
+    fun shouldTriggerMotionWake(
+        timeSinceLastWakeMs: Long
+    ): Boolean = timeSinceLastWakeMs >= WAKE_COOLDOWN_MS
+}
+
+/**
+ * Monitors real device Proximity and Significant Motion wake sensors strictly while
+ * the screen is locked/asleep and Phantom Mode is armed. Zero battery drain when unlocked.
+ */
+class PhantomSensorWakeMonitor(
+    context: Context,
+    private val onWakeTriggered: () -> Unit
+) : SensorEventListener {
+
+    private val sensorManager = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val proximitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    private val sigMotionSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+
+    private var registered = false
+    private var nearStartMs = 0L
+    private var lastWakeMs = 0L
+    private val maxRange = proximitySensor?.maximumRange ?: 5f
+
+    private val triggerListener = object : TriggerEventListener() {
+        override fun onTrigger(event: TriggerEvent?) {
+            val now = SystemClock.elapsedRealtime()
+            if (PhantomSensorWakeFilter.shouldTriggerMotionWake(now - lastWakeMs)) {
+                lastWakeMs = now
+                onWakeTriggered()
+            }
+            if (registered && sigMotionSensor != null) {
+                runCatching { sensorManager?.requestTriggerSensor(this, sigMotionSensor) }
+            }
+        }
+    }
+
+    fun start() {
+        val sm = sensorManager ?: return
+        if (registered) return
+        registered = true
+        nearStartMs = 0L
+        if (proximitySensor != null) {
+            runCatching {
+                sm.registerListener(this, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        }
+        if (sigMotionSensor != null) {
+            runCatching {
+                sm.requestTriggerSensor(triggerListener, sigMotionSensor)
+            }
+        }
+    }
+
+    fun stop() {
+        if (!registered) return
+        registered = false
+        nearStartMs = 0L
+        sensorManager?.let { sm ->
+            runCatching { sm.unregisterListener(this) }
+            if (sigMotionSensor != null) {
+                runCatching { sm.cancelTriggerSensor(triggerListener, sigMotionSensor) }
+            }
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type != Sensor.TYPE_PROXIMITY || event.values.isEmpty()) return
+        val dist = event.values[0]
+        val isNear = dist < maxRange.coerceAtMost(5f) && dist < 3.5f
+        val now = SystemClock.elapsedRealtime()
+        if (isNear) {
+            if (nearStartMs == 0L) nearStartMs = now
+        } else if (nearStartMs > 0L) {
+            val coveredMs = now - nearStartMs
+            nearStartMs = 0L
+            if (PhantomSensorWakeFilter.shouldTriggerWaveWake(coveredMs, now - lastWakeMs)) {
+                lastWakeMs = now
+                onWakeTriggered()
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 }
 
 /**

@@ -705,7 +705,7 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Arms on screen-off / sleep • Self-drawing gestures • Auto-exit on unlock",
+                                    text = "Lockscreen & sleep gestures • Wave/lift wake • Glowing white signs",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextMuted,
                                     maxLines = 1,

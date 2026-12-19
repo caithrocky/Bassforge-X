@@ -38,6 +38,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,12 +50,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
 import com.example.audio.BluetoothConnectionState
 import com.example.data.AppSettings
 import com.example.domain.model.AudioCompatibilityReport
 import com.example.domain.model.ExternalMediaSessionState
+import com.example.phantom.PhantomCapabilityProbe
 import com.example.phantom.PhantomCapabilityReport
 import com.example.phantom.PhantomHardwareSupport
 import com.example.ui.components.BassForgePanel
@@ -84,12 +93,26 @@ fun SettingsScreen(
     phantomCapabilityReport: PhantomCapabilityReport = PhantomCapabilityReport(),
     onPhantomHapticsChange: (Boolean) -> Unit = {},
     onPhantomSleepTriggerChange: (Boolean) -> Unit = {},
+    onPhantomKeepTouchAwakeChange: (Boolean) -> Unit = {},
+    onPhantomSensorWakeChange: (Boolean) -> Unit = {},
     onOpenPhantomMode: () -> Unit = {},
     onRefreshTelemetry: () -> Unit,
     onResetProtectionCounters: () -> Unit,
     onResetAllSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var overlayGranted by remember { mutableStateOf(PhantomCapabilityProbe.canDrawOverlays(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayGranted = PhantomCapabilityProbe.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -283,21 +306,17 @@ fun SettingsScreen(
             }
         }
 
-        // 2b. Phantom Mode (Infinix Hot 40i-inspired Screen-Off Gestures)
+        // 2b. Phantom Mode (Screen-Lock & Sleep Gestures)
         item {
             BassForgePanel {
                 ConsoleSectionHeader(
-                    title = "PHANTOM MODE • SCREEN-OFF GESTURES",
+                    title = "PHANTOM MODE • SCREEN-LOCK & SLEEP",
                     icon = Icons.Rounded.TouchApp,
                     iconTint = CyanAccent,
                     trailing = {
                         ConsoleStatusPill(
-                            text = phantomCapabilityReport.support.badgeText,
-                            color = if (phantomCapabilityReport.support == PhantomHardwareSupport.OEM_RESTRICTED) {
-                                SignalAmber
-                            } else {
-                                ElectricBlue
-                            }
+                            text = phantomCapabilityReport.statusBadge(overlayGranted),
+                            color = if (overlayGranted) SignalGreen else SignalAmber
                         )
                     }
                 )
@@ -314,18 +333,45 @@ fun SettingsScreen(
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(10.dp))
+                PermissionRow(
+                    title = "Lockscreen Overlay (Display over other apps)",
+                    description = if (overlayGranted) {
+                        "Granted — Android allows Phantom Mode to launch over the lockscreen whenever your screen turns off during playback."
+                    } else {
+                        "Required on Android 10–14 so Phantom Mode can launch automatically when you lock the phone from Spotify, YouTube, or Home."
+                    },
+                    granted = overlayGranted,
+                    actionLabel = "Allow Overlay"
+                ) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 InfoCell(
-                    label = "GESTURES (2.5s TEMPORARY ILLUMINATION)",
+                    label = "GESTURES (GLOWING WHITE SELF-DRAWING SIGNS)",
                     value = "Swipe Left: Previous • Swipe Right: Next • Swipe Up: Pause • Swipe Down: Resume • Double Tap: Wake • Back / Hold: Exit",
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (phantomCapabilityReport.hasProximitySensor || phantomCapabilityReport.hasSignificantMotionSensor || phantomCapabilityReport.detectedWakeSensors.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     InfoCell(
-                        label = "DETECTED HARDWARE SENSORS",
+                        label = "ACTIVE WAKE SENSORS",
                         value = buildList {
-                            if (phantomCapabilityReport.hasProximitySensor) add("Proximity")
-                            if (phantomCapabilityReport.hasSignificantMotionSensor) add("Significant Motion")
+                            if (phantomCapabilityReport.hasProximitySensor) add("Proximity Wave")
+                            if (phantomCapabilityReport.hasSignificantMotionSensor) add("Lift / Significant Motion")
                             addAll(phantomCapabilityReport.detectedWakeSensors)
                         }.joinToString(" • "),
                         modifier = Modifier.fillMaxWidth()
@@ -340,22 +386,68 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
                 SettingToggleRow(
+                    title = "Keep Touch Ready (Pure-Black OLED Sleep)",
+                    subtitle = "Keeps the locked screen pitch-black and touch-ready so swipes respond instantly without pressing Power (uses slightly more battery)",
+                    checked = settings.phantomKeepTouchAwakeEnabled,
+                    onCheckedChange = onPhantomKeepTouchAwakeChange
+                )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                SettingToggleRow(
+                    title = "Wave / Lift Sensor Wake",
+                    subtitle = "Briefly wakes the black Phantom screen when you wave over the proximity sensor or lift the phone while locked",
+                    checked = settings.phantomSensorWakeEnabled,
+                    onCheckedChange = onPhantomSensorWakeChange
+                )
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                SettingToggleRow(
                     title = "Subtle Gesture Haptics",
                     subtitle = "Brief tactile confirmation when a sleeping-screen gesture fires",
                     checked = settings.phantomHapticsEnabled,
                     onCheckedChange = onPhantomHapticsChange
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = onOpenPhantomMode,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("settings_open_phantom_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Enter Phantom Mode", style = MaterialTheme.typography.labelLarge)
+                    if (phantomCapabilityReport.isInfinixOrTranssion) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SilverBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_phone_gesture_button")
+                        ) {
+                            Text("Phone Settings", color = TextPrimary)
+                        }
+                    }
+                    Button(
+                        onClick = onOpenPhantomMode,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = ObsidianBlack),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("settings_open_phantom_button")
+                    ) {
+                        Text("Enter Phantom Mode", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -379,7 +471,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "${compatibilityReport.deviceManufacturer} ${compatibilityReport.deviceModel} • Android ${compatibilityReport.androidVersion} (API ${compatibilityReport.apiLevel})",
+                    text = "${PhantomCapabilityProbe.formatDeviceName(compatibilityReport.deviceManufacturer, compatibilityReport.deviceModel)} • Android ${compatibilityReport.androidVersion} (API ${compatibilityReport.apiLevel})",
                     style = MaterialTheme.typography.labelMedium,
                     color = CyanAccent
                 )

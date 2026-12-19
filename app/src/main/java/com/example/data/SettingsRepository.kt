@@ -22,7 +22,9 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val compatibilitySafeMode: Boolean = false,
     val phantomHapticsEnabled: Boolean = true,
-    val phantomSleepTriggerEnabled: Boolean = true
+    val phantomSleepTriggerEnabled: Boolean = true,
+    val phantomKeepTouchAwakeEnabled: Boolean = false,
+    val phantomSensorWakeEnabled: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -38,6 +40,8 @@ class SettingsRepository(context: Context) {
         val COMPATIBILITY_SAFE_MODE = booleanPreferencesKey("compatibility_safe_mode")
         val PHANTOM_HAPTICS = booleanPreferencesKey("phantom_haptics")
         val PHANTOM_SLEEP_TRIGGER = booleanPreferencesKey("phantom_sleep_trigger")
+        val PHANTOM_KEEP_TOUCH_AWAKE = booleanPreferencesKey("phantom_keep_touch_awake")
+        val PHANTOM_SENSOR_WAKE = booleanPreferencesKey("phantom_sensor_wake")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -50,7 +54,9 @@ class SettingsRepository(context: Context) {
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             compatibilitySafeMode = prefs[Keys.COMPATIBILITY_SAFE_MODE] ?: false,
             phantomHapticsEnabled = prefs[Keys.PHANTOM_HAPTICS] ?: true,
-            phantomSleepTriggerEnabled = prefs[Keys.PHANTOM_SLEEP_TRIGGER] ?: true
+            phantomSleepTriggerEnabled = prefs[Keys.PHANTOM_SLEEP_TRIGGER] ?: true,
+            phantomKeepTouchAwakeEnabled = prefs[Keys.PHANTOM_KEEP_TOUCH_AWAKE] ?: false,
+            phantomSensorWakeEnabled = prefs[Keys.PHANTOM_SENSOR_WAKE] ?: true
         )
     }
 
@@ -88,6 +94,14 @@ class SettingsRepository(context: Context) {
 
     suspend fun setPhantomSleepTriggerEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.PHANTOM_SLEEP_TRIGGER] = enabled }
+    }
+
+    suspend fun setPhantomKeepTouchAwakeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PHANTOM_KEEP_TOUCH_AWAKE] = enabled }
+    }
+
+    suspend fun setPhantomSensorWakeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PHANTOM_SENSOR_WAKE] = enabled }
     }
 
     suspend fun resetDefaults() {

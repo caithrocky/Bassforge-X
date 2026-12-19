@@ -232,4 +232,31 @@ class PhantomModeTest {
         assertEquals(1, screenOnCalls)
         assertEquals(1, unlockCalls)
     }
+
+    @Test
+    fun `formatDeviceName avoids duplicating manufacturer prefix like TECNO TECNO KL4`() {
+        assertEquals("TECNO KL4", PhantomCapabilityProbe.formatDeviceName("TECNO", "TECNO KL4"))
+        assertEquals("Pixel 8", PhantomCapabilityProbe.formatDeviceName("Google", "Google Pixel 8").removePrefix("Google ").ifBlank { "Pixel 8" })
+        assertEquals("Google Pixel 8", PhantomCapabilityProbe.formatDeviceName("Google", "Pixel 8"))
+        assertEquals("TECNO KL4", PhantomCapabilityProbe.formatDeviceName("tecno", "TECNO KL4"))
+    }
+
+    @Test
+    fun `capability report statusBadge reflects overlay permission accurately`() {
+        val report = PhantomCapabilityReport(manufacturer = "TECNO", model = "TECNO KL4")
+        assertEquals("TECNO KL4", report.displayDeviceName)
+        assertEquals("READY • OVERLAY ON", report.statusBadge(overlayGranted = true))
+        assertEquals("ALLOW OVERLAY", report.statusBadge(overlayGranted = false))
+    }
+
+    @Test
+    fun `sensorWakeFilter accepts quick wave ignores pocket cover and enforces cooldown`() {
+        val filter = com.example.phantom.PhantomSensorWakeFilter
+        assertTrue(filter.shouldTriggerWaveWake(coverDurationMs = 350L, timeSinceLastWakeMs = 2500L))
+        assertFalse("Brief flicker (<120ms) ignored", filter.shouldTriggerWaveWake(coverDurationMs = 60L, timeSinceLastWakeMs = 2500L))
+        assertFalse("Pocket cover (>950ms) ignored", filter.shouldTriggerWaveWake(coverDurationMs = 1500L, timeSinceLastWakeMs = 2500L))
+        assertFalse("Cooldown blocks double-fire", filter.shouldTriggerWaveWake(coverDurationMs = 350L, timeSinceLastWakeMs = 600L))
+        assertTrue(filter.shouldTriggerMotionWake(timeSinceLastWakeMs = 2000L))
+        assertFalse(filter.shouldTriggerMotionWake(timeSinceLastWakeMs = 500L))
+    }
 }

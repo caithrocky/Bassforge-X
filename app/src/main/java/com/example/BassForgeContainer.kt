@@ -28,6 +28,7 @@ import com.example.phantom.PhantomCapabilityReport
 import com.example.phantom.PhantomGestureActivity
 import com.example.phantom.PhantomModeController
 import com.example.phantom.PhantomScreenOffReceiver
+import com.example.phantom.PhantomSensorWakeMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +65,7 @@ class BassForgeContainer(context: Context) {
     private var appSessionReceiver: AudioSessionReceiver? = null
     private var volumeReceiver: android.content.BroadcastReceiver? = null
     private var phantomScreenOffReceiver: PhantomScreenOffReceiver? = null
+    private var phantomSensorWakeMonitor: PhantomSensorWakeMonitor? = null
 
     // 4. External Media Session Monitoring & Phantom Mode
     val mediaSessionManager = BassMediaSessionManager(appContext)
@@ -95,6 +97,10 @@ class BassForgeContainer(context: Context) {
     private var compatibilitySafeModeCached: Boolean = false
     @Volatile
     private var phantomSleepTriggerCached: Boolean = true
+    @Volatile
+    private var phantomKeepTouchAwakeCached: Boolean = false
+    @Volatile
+    private var phantomSensorWakeCached: Boolean = true
 
     fun onAppOpened() {
         isAppOpened = true
@@ -117,6 +123,8 @@ class BassForgeContainer(context: Context) {
         volumeReceiver = null
         phantomScreenOffReceiver?.unregister(appContext)
         phantomScreenOffReceiver = null
+        phantomSensorWakeMonitor?.stop()
+        phantomSensorWakeMonitor = null
         calibrationToneGenerator.onAudioSessionOpened = null
         calibrationToneGenerator.onAudioSessionClosed = null
         calibrationToneGenerator.stop()
@@ -172,6 +180,19 @@ class BassForgeContainer(context: Context) {
             }
         }
 
+        if (phantomSensorWakeMonitor == null) {
+            phantomSensorWakeMonitor = PhantomSensorWakeMonitor(appContext) {
+                val canWake = isAppOpened &&
+                    phantomSleepTriggerCached &&
+                    phantomSensorWakeCached &&
+                    (bassDspProcessor.state.value.isEnabled || mediaSessionManager.state.value.isPlaying) &&
+                    (PhantomCapabilityProbe.isDeviceLocked(appContext) || PhantomCapabilityProbe.isDeviceAsleep(appContext))
+                if (canWake) {
+                    PhantomGestureActivity.launchForSleep(appContext, fromSensorWake = true)
+                }
+            }
+        }
+
         if (phantomScreenOffReceiver == null) {
             phantomScreenOffReceiver = PhantomScreenOffReceiver(
                 onScreenOff = {
@@ -180,10 +201,16 @@ class BassForgeContainer(context: Context) {
                         (bassDspProcessor.state.value.isEnabled || mediaSessionManager.state.value.isPlaying)
                     if (shouldArm) {
                         phantomModeController.sleepNow()
-                        PhantomGestureActivity.launchForSleep(appContext)
+                        if (phantomSensorWakeCached) {
+                            phantomSensorWakeMonitor?.start()
+                        }
+                        if (phantomKeepTouchAwakeCached || PhantomCapabilityProbe.canDrawOverlays(appContext)) {
+                            PhantomGestureActivity.launchForSleep(appContext, fromSensorWake = false)
+                        }
                     }
                 },
                 onUserUnlocked = {
+                    phantomSensorWakeMonitor?.stop()
                     phantomModeController.reset()
                 }
             ).also { it.register(appContext) }
@@ -248,6 +275,11 @@ class BassForgeContainer(context: Context) {
                 val changed = compatibilitySafeModeCached != s.compatibilitySafeMode
                 compatibilitySafeModeCached = s.compatibilitySafeMode
                 phantomSleepTriggerCached = s.phantomSleepTriggerEnabled
+                phantomKeepTouchAwakeCached = s.phantomKeepTouchAwakeEnabled
+                phantomSensorWakeCached = s.phantomSensorWakeEnabled
+                if (!s.phantomSensorWakeEnabled || !s.phantomSleepTriggerEnabled) {
+                    phantomSensorWakeMonitor?.stop()
+                }
                 if (changed && bassDspProcessor.state.value.isEnabled) {
                     syncExternalEffectsIfNeeded()
                 }
@@ -259,6 +291,8 @@ class BassForgeContainer(context: Context) {
             val settings = settingsRepository.settingsFlow.first()
             compatibilitySafeModeCached = settings.compatibilitySafeMode
             phantomSleepTriggerCached = settings.phantomSleepTriggerEnabled
+            phantomKeepTouchAwakeCached = settings.phantomKeepTouchAwakeEnabled
+            phantomSensorWakeCached = settings.phantomSensorWakeEnabled
             audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
         }
     }
