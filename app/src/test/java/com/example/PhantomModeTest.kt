@@ -193,23 +193,14 @@ class PhantomModeTest {
         assertFalse(controller.state.value.isAwake)
         assertTrue(composeTestRule.onAllNodesWithTag("phantom_overlay_symbol").fetchSemanticsNodes().isEmpty())
 
-        // 7. Double Tap -> Briefly wakes minimal music interface, then fades back to black
+        // 7. Double Tap -> Immediately disables Phantom Mode without staying stuck on wake panel
         composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
             doubleClick(position = Offset(centerX, centerY))
         }
-        composeTestRule.mainClock.advanceTimeBy(300L)
-        testScope.runCurrent()
+        composeTestRule.mainClock.advanceTimeBy(100L)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("phantom_wake_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("phantom_mode_badge").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Midnight Sub").assertIsDisplayed()
-
-        testScope.advanceTimeBy(2900L)
-        testScope.runCurrent()
-        composeTestRule.mainClock.advanceTimeBy(800L)
-        composeTestRule.waitForIdle()
+        assertEquals(1, exitCount)
         assertFalse(controller.state.value.isAwake)
-        assertTrue(composeTestRule.onAllNodesWithTag("phantom_wake_panel").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -258,5 +249,68 @@ class PhantomModeTest {
         assertFalse("Cooldown blocks double-fire", filter.shouldTriggerWaveWake(coverDurationMs = 350L, timeSinceLastWakeMs = 600L))
         assertTrue(filter.shouldTriggerMotionWake(timeSinceLastWakeMs = 2000L))
         assertFalse(filter.shouldTriggerMotionWake(timeSinceLastWakeMs = 500L))
+    }
+
+    @Test
+    fun `inactivityScheduler triggers after 15s resets on activity and re-triggers after resume`() = runTest {
+        var triggers = 0
+        val scheduler = com.example.phantom.PhantomInactivityScheduler(
+            scope = this,
+            initialTimeoutSeconds = 15,
+            onTimeout = { triggers++ }
+        )
+
+        scheduler.start()
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(0, triggers)
+
+        // User touch resets the 15s countdown
+        scheduler.notifyActivity()
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(0, triggers)
+
+        // Remaining 5s passes -> triggers Phantom Mode
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(1, triggers)
+        assertTrue(scheduler.isPaused)
+
+        // After double-tap / power dismiss, resume restarts full 15s countdown
+        scheduler.resume()
+        advanceTimeBy(14_000L)
+        runCurrent()
+        assertEquals(1, triggers)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(2, triggers)
+    }
+
+    @Test
+    fun `inactivityScheduler supports adjustable timeouts and clamps bounds`() = runTest {
+        var triggers = 0
+        val scheduler = com.example.phantom.PhantomInactivityScheduler(
+            scope = this,
+            initialTimeoutSeconds = 15,
+            onTimeout = { triggers++ }
+        )
+
+        assertEquals(5, com.example.phantom.PhantomInactivityScheduler.clampTimeout(1))
+        assertEquals(120, com.example.phantom.PhantomInactivityScheduler.clampTimeout(300))
+        assertEquals("15s", com.example.phantom.PhantomInactivityScheduler.formatTimeout(15))
+        assertEquals("1m", com.example.phantom.PhantomInactivityScheduler.formatTimeout(60))
+
+        scheduler.start(30)
+        advanceTimeBy(15_000L)
+        runCurrent()
+        assertEquals(0, triggers)
+
+        // Adjusting down to 5s restarts countdown immediately with 5s
+        scheduler.updateTimeout(5)
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertEquals(1, triggers)
     }
 }

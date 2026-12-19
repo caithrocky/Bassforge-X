@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.phantom.PhantomInactivityScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -24,7 +26,9 @@ data class AppSettings(
     val phantomHapticsEnabled: Boolean = true,
     val phantomSleepTriggerEnabled: Boolean = true,
     val phantomKeepTouchAwakeEnabled: Boolean = false,
-    val phantomSensorWakeEnabled: Boolean = true
+    val phantomSensorWakeEnabled: Boolean = true,
+    val phantomAutoInactivityEnabled: Boolean = true,
+    val phantomInactivityTimeoutSeconds: Int = PhantomInactivityScheduler.DEFAULT_TIMEOUT_SECONDS
 )
 
 class SettingsRepository(context: Context) {
@@ -42,6 +46,8 @@ class SettingsRepository(context: Context) {
         val PHANTOM_SLEEP_TRIGGER = booleanPreferencesKey("phantom_sleep_trigger")
         val PHANTOM_KEEP_TOUCH_AWAKE = booleanPreferencesKey("phantom_keep_touch_awake")
         val PHANTOM_SENSOR_WAKE = booleanPreferencesKey("phantom_sensor_wake")
+        val PHANTOM_AUTO_INACTIVITY = booleanPreferencesKey("phantom_auto_inactivity")
+        val PHANTOM_INACTIVITY_TIMEOUT_SEC = intPreferencesKey("phantom_inactivity_timeout_sec")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -56,7 +62,11 @@ class SettingsRepository(context: Context) {
             phantomHapticsEnabled = prefs[Keys.PHANTOM_HAPTICS] ?: true,
             phantomSleepTriggerEnabled = prefs[Keys.PHANTOM_SLEEP_TRIGGER] ?: true,
             phantomKeepTouchAwakeEnabled = prefs[Keys.PHANTOM_KEEP_TOUCH_AWAKE] ?: false,
-            phantomSensorWakeEnabled = prefs[Keys.PHANTOM_SENSOR_WAKE] ?: true
+            phantomSensorWakeEnabled = prefs[Keys.PHANTOM_SENSOR_WAKE] ?: true,
+            phantomAutoInactivityEnabled = prefs[Keys.PHANTOM_AUTO_INACTIVITY] ?: true,
+            phantomInactivityTimeoutSeconds = PhantomInactivityScheduler.clampTimeout(
+                prefs[Keys.PHANTOM_INACTIVITY_TIMEOUT_SEC] ?: PhantomInactivityScheduler.DEFAULT_TIMEOUT_SECONDS
+            )
         )
     }
 
@@ -102,6 +112,16 @@ class SettingsRepository(context: Context) {
 
     suspend fun setPhantomSensorWakeEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.PHANTOM_SENSOR_WAKE] = enabled }
+    }
+
+    suspend fun setPhantomAutoInactivityEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.PHANTOM_AUTO_INACTIVITY] = enabled }
+    }
+
+    suspend fun setPhantomInactivityTimeoutSeconds(seconds: Int) {
+        dataStore.edit {
+            it[Keys.PHANTOM_INACTIVITY_TIMEOUT_SEC] = PhantomInactivityScheduler.clampTimeout(seconds)
+        }
     }
 
     suspend fun resetDefaults() {

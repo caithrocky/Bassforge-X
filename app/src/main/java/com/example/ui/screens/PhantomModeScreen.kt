@@ -99,7 +99,8 @@ import kotlin.math.hypot
  * - Starts completely pure black (#000000) with zero permanently visible controls or text.
  * - Brief ~2.5s dim cyan/blue illumination per gesture, smoothly fading back to complete darkness.
  * - Swipe Left: Previous track | Swipe Right: Next track | Swipe Up: Pause | Swipe Down: Resume
- * - Double Tap: Briefly wake minimal music glance | Back or Long Press: Exit Phantom Mode.
+ * - Swipe Left: Previous track | Swipe Right: Next track | Swipe Up: Pause | Swipe Down: Resume
+ * - Double Tap, Power Button, Back, or Long Press: Immediately disable Phantom Mode.
  * - No permanent wake lock, no permanent notification, restores original brightness on exit.
  */
 @Composable
@@ -264,7 +265,10 @@ fun PhantomModeScreen(
                                 distFromLastTap <= maxDoubleTapDist
                             ) {
                                 lastTapUpMs = 0L
-                                handleGesture(PhantomGesture.DOUBLE_TAP)
+                                if (currentHapticsEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                currentOnExit()
                             } else {
                                 lastTapUpMs = latestTimeMs
                                 lastTapPos = latestPos

@@ -173,8 +173,8 @@ fun HomeScreen(
             } else {
                 bassState.activeProfile.maxShelfGainDb
             }
-            val groundShakerBonus = if (bassState.groundShakerMode) 9.0f else 0f
-            val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 8.0f
+            val groundShakerBonus = if (bassState.groundShakerMode) 3.4f else 0f
+            val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.5f
             val nightScale = if (bassState.nightMode) 0.65f else 1f
             ((rawShelf + groundShakerBonus + boostExtra) * (bassState.intensityPercent / 100f) * nightScale)
         }

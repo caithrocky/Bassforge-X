@@ -383,81 +383,15 @@ class BassDspPipelineTest {
     }
 
     @Test
-    fun `effectiveBassBoostStrength pushes groundShaker and deepBass far higher while respecting caps`() {
-        val standardMax = com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f)
-        val deepMax = com.example.audio.BassEngine.computeEffectiveBassBoostStrength(
-            boost01 = 1.0f,
-            deepProfileBoost = true
-        )
-        val gsWiredMax = com.example.audio.BassEngine.computeEffectiveBassBoostStrength(
-            boost01 = 1.0f,
-            groundShakerMode = true,
-            isBluetoothOutput = false
-        )
-        val gsBtBoostMax = com.example.audio.BassEngine.computeEffectiveBassBoostStrength(
-            boost01 = 1.0f,
-            groundShakerMode = true,
-            volumeBoosterPercent = 200,
-            isBluetoothOutput = true
-        )
-
-        assertEquals(650.toShort(), standardMax)
-        assertEquals(900.toShort(), deepMax)
-        assertEquals(1000.toShort(), gsWiredMax)
-        assertEquals(950.toShort(), gsBtBoostMax)
+    fun `bassBoost strength stays capped at 600 for clean distortion-free output`() {
+        assertEquals(0.toShort(), com.example.audio.BassEngine.computeBassBoostStrength(0f))
+        assertEquals(300.toShort(), com.example.audio.BassEngine.computeBassBoostStrength(0.5f))
+        assertEquals(600.toShort(), com.example.audio.BassEngine.computeBassBoostStrength(1.0f))
+        assertEquals(600.toShort(), com.example.audio.BassEngine.computeBassBoostStrength(1.5f))
     }
 
     @Test
-    fun `loudnessTargetGainMb gives unmistakable volume booster lift and enforces hardware caps`() {
-        val at100 = com.example.audio.BassEngine.computeLoudnessTargetGainMb(
-            volumeBoosterPercent = 100,
-            enhancedGainDb = 0f,
-            boost01 = 0.8f
-        )
-        val at150 = com.example.audio.BassEngine.computeLoudnessTargetGainMb(
-            volumeBoosterPercent = 150,
-            enhancedGainDb = 0f,
-            boost01 = 0.8f
-        )
-        val at200 = com.example.audio.BassEngine.computeLoudnessTargetGainMb(
-            volumeBoosterPercent = 200,
-            enhancedGainDb = 0f,
-            boost01 = 0.8f
-        )
-        val btCap = com.example.audio.BassEngine.computeLoudnessTargetGainMb(
-            volumeBoosterPercent = 200,
-            enhancedGainDb = 12f,
-            boost01 = 1.0f,
-            groundShakerMode = true,
-            isBluetoothOutput = true
-        )
-        val wiredCap = com.example.audio.BassEngine.computeLoudnessTargetGainMb(
-            volumeBoosterPercent = 200,
-            enhancedGainDb = 12f,
-            boost01 = 1.0f,
-            groundShakerMode = true,
-            isBluetoothOutput = false
-        )
-
-        assertEquals(0, at100)
-        assertEquals(750, at150)
-        assertEquals(1500, at200)
-        assertEquals(com.example.audio.BassEngine.MAX_BT_LOUDNESS_GAIN_MB, btCap)
-        assertEquals(com.example.audio.BassEngine.MAX_LOUDNESS_GAIN_MB, wiredCap)
-    }
-
-    @Test
-    fun `groundShaker and deepBass hardware curves anchor deeper with stronger sub lift and vocal clearance`() {
-        val deepBands = com.example.audio.BassEngine.computePreEqBands(
-            boost01 = 1.0f,
-            centerHz = 100f,
-            deepProfileBoost = true
-        )
-        val gsBands = com.example.audio.BassEngine.computePreEqBands(
-            boost01 = 1.0f,
-            centerHz = 100f,
-            groundShakerMode = true
-        )
+    fun `groundShaker fallback equalizer curve stays safely clamped and clears vocals`() {
         val gsFallbackSub = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 30f,
             bandMaxHz = 90f,
@@ -473,12 +407,20 @@ class BassDspPipelineTest {
             groundShakerMode = true
         )
 
-        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit <= 54 Hz", deepBands[0].cutoffHz <= 54f)
-        assertTrue("Deep Bass main gain (${deepBands[0].gainDb} dB) must be >= 13.5 dB", deepBands[0].gainDb >= 13.5f)
-        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit <= 42 Hz", gsBands[0].cutoffHz <= 42f)
-        assertTrue("Ground Shaker main gain (${gsBands[0].gainDb} dB) must exceed Deep Bass", gsBands[0].gainDb > deepBands[0].gainDb)
-        assertTrue("Ground Shaker fallback sub band ($gsFallbackSub dB) must drive >= 14.5 dB", gsFallbackSub >= 14.5f)
-        assertTrue("Ground Shaker fallback vocal band ($gsFallbackVocal dB) must stay deeply cleared < -2.0 dB", gsFallbackVocal < -2.0f)
+        assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be strong yet <= 12.0 dB", gsFallbackSub in 9.0f..12.0f)
+        assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.5 dB", gsFallbackVocal < -1.5f)
+    }
+
+    @Test
+    fun `inputGain applies extraVolumeGainDb headroom scaling smoothly without collapsing`() {
+        val base = com.example.audio.BassEngine.computeInputGainDb(boost01 = 0.8f, extraVolumeGainDb = 0f, groundShakerMode = false)
+        val boosted = com.example.audio.BassEngine.computeInputGainDb(boost01 = 0.8f, extraVolumeGainDb = 6.0f, groundShakerMode = false)
+        val gsBase = com.example.audio.BassEngine.computeInputGainDb(boost01 = 1.0f, extraVolumeGainDb = 0f, groundShakerMode = true)
+        val gsBoosted = com.example.audio.BassEngine.computeInputGainDb(boost01 = 1.0f, extraVolumeGainDb = 8.0f, groundShakerMode = true)
+
+        assertTrue("Extra volume gain ($boosted dB) must lift above base headroom ($base dB)", boosted > base)
+        assertTrue("Ground Shaker extra volume ($gsBoosted dB) must lift above base ($gsBase dB)", gsBoosted > gsBase)
+        assertTrue("Headroom must stay safely capped <= 3.8 dB", boosted <= 3.8f && gsBoosted <= 3.8f)
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {

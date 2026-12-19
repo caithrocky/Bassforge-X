@@ -104,6 +104,12 @@ class MainActivity : ComponentActivity() {
         container.volumeEnhancementEngine.refreshSystemVolume()
         container.refreshExternalVisualizer()
         container.ensureForegroundServiceIfEnabled()
+        container.refreshOverlayWatcher()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        (applicationContext as? BassForgeApplication)?.container?.notifyUserActivity()
     }
 
     override fun onStop() {
@@ -146,6 +152,14 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
 
     LaunchedEffect(currentRoute) {
         vm.refreshSystemTelemetry()
+    }
+
+    LaunchedEffect(Unit) {
+        vm.phantomAutoEnterInApp.collect {
+            if (navController.currentDestination?.route != "phantom") {
+                navController.navigate("phantom")
+            }
+        }
     }
 
     val navigateTo: (BassForgeRoute) -> Unit = { target ->
@@ -363,6 +377,10 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                     }
 
                     composable("phantom") {
+                        androidx.compose.runtime.DisposableEffect(Unit) {
+                            vm.setPhantomScreenActive(true)
+                            onDispose { vm.onPhantomDismissed() }
+                        }
                         PhantomModeScreen(
                             controller = vm.phantomModeController,
                             capabilityReport = vm.phantomCapabilityReport,
@@ -373,7 +391,10 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onMediaNext = vm::externalNext,
                             onMediaPause = vm::externalPause,
                             onMediaPlay = vm::externalPlay,
-                            onExit = { navController.popBackStack() }
+                            onExit = {
+                                vm.onPhantomDismissed()
+                                navController.popBackStack()
+                            }
                         )
                     }
 
@@ -425,6 +446,9 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onPhantomSleepTriggerChange = vm::setPhantomSleepTriggerEnabled,
                             onPhantomKeepTouchAwakeChange = vm::setPhantomKeepTouchAwakeEnabled,
                             onPhantomSensorWakeChange = vm::setPhantomSensorWakeEnabled,
+                            onPhantomAutoInactivityChange = vm::setPhantomAutoInactivityEnabled,
+                            onPhantomInactivityTimeoutChange = vm::setPhantomInactivityTimeoutSeconds,
+                            onOverlayStatusRefreshed = vm::refreshOverlayWatcher,
                             onOpenPhantomMode = { navController.navigate("phantom") },
                             onRefreshTelemetry = vm::refreshSystemTelemetry,
                             onResetProtectionCounters = vm::resetProtectionCounters,

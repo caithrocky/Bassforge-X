@@ -38,6 +38,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     val activeSpeakerProfile = container.speakerProfileManager.activeProfile
     val phantomModeController = container.phantomModeController
     val phantomCapabilityReport = container.phantomCapabilityReport
+    val phantomAutoEnterInApp = container.phantomAutoEnterInApp
 
     val savedProfiles: StateFlow<List<SpeakerProfile>> = container.speakerProfileManager.allProfiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -201,6 +202,30 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             container.settingsRepository.setPhantomSensorWakeEnabled(enabled)
         }
+    }
+
+    fun setPhantomAutoInactivityEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomAutoInactivityEnabled(enabled)
+        }
+    }
+
+    fun setPhantomInactivityTimeoutSeconds(seconds: Int) {
+        viewModelScope.launch {
+            container.settingsRepository.setPhantomInactivityTimeoutSeconds(seconds)
+        }
+    }
+
+    fun setPhantomScreenActive(active: Boolean) {
+        container.setPhantomScreenActive(active, fromInactivity = false)
+    }
+
+    fun onPhantomDismissed() {
+        container.onPhantomDismissed()
+    }
+
+    fun refreshOverlayWatcher() {
+        container.refreshOverlayWatcher()
     }
 
     fun hasRecordAudioPermission(): Boolean = container.audioVisualizer.hasRecordAudioPermission()

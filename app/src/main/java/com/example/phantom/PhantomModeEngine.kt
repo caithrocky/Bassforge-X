@@ -33,7 +33,7 @@ enum class PhantomGesture(
     SWIPE_RIGHT("Next", "Swipe Right"),
     SWIPE_UP("Paused", "Swipe Up"),
     SWIPE_DOWN("Resumed", "Swipe Down"),
-    DOUBLE_TAP("Music Awake", "Double Tap")
+    DOUBLE_TAP("Disable Phantom", "Double Tap")
 }
 
 enum class PhantomHardwareSupport(val badgeText: String) {

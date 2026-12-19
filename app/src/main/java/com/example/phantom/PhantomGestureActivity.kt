@@ -19,21 +19,34 @@ import com.example.ui.screens.PhantomModeScreen
 import com.example.ui.theme.BassForgeTheme
 
 /**
- * Lockscreen-capable pure-black Phantom Mode surface launched automatically when
- * the phone sleeps (ACTION_SCREEN_OFF) or wakes via Proximity/Motion sensors.
- * - Shows over the lockscreen without unlocking (setShowWhenLocked).
- * - Optional pure-black OLED Keep-Touch-Ready mode keeps swipes instant while looking completely off.
- * - Sensor-wake mode acquires only a brief 4s wakeup lock and lets the screen sleep naturally after.
- * - Automatically clears flags, stops sensors, and finishes the moment the phone unlocks (ACTION_USER_PRESENT).
+ * Pure-black Phantom Mode surface launched either:
+ * 1. Automatically when the phone sleeps (`ACTION_SCREEN_OFF`) or wakes via sensors, OR
+ * 2. Automatically in foreground/background after the adjustable inactivity timeout (default 15s).
+ *
+ * In inactivity mode:
+ * - Keeps the unlocked screen pure black and touch-ready for instant glowing-white swipe gestures.
+ * - Double tap (or Back / Hold) disables Phantom Mode and restarts the inactivity countdown.
+ * - Pressing the Power button once dismisses Phantom Mode without leaving the phone asleep
+ *   (pulsing a brief wakeup lock and suppressing sleep-mode re-entry).
  */
 class PhantomGestureActivity : ComponentActivity() {
 
-    private var unlockReceiver: PhantomScreenOffReceiver? = null
+    private var screenReceiver: PhantomScreenOffReceiver? = null
     private var briefWakeLock: PowerManager.WakeLock? = null
+    private var isFromInactivity = false
+    private var dismissedByPower = false
+    private var dismissNotified = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureLockscreenWindow(turnScreenOn = intent.getBooleanExtra(EXTRA_FROM_SENSOR_WAKE, false))
+        isFromInactivity = intent.getBooleanExtra(EXTRA_FROM_INACTIVITY, false)
+        val fromSensorWake = intent.getBooleanExtra(EXTRA_FROM_SENSOR_WAKE, false)
+        val manualPreview = intent.getBooleanExtra(EXTRA_MANUAL_ARM_PREVIEW, false)
+
+        configureLockscreenWindow(
+            showWhenLocked = !isFromInactivity,
+            turnScreenOn = fromSensorWake
+        )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
@@ -45,8 +58,9 @@ class PhantomGestureActivity : ComponentActivity() {
             return
         }
 
-        // Only stay alive while phone is asleep / locked
-        if (!intent.getBooleanExtra(EXTRA_MANUAL_ARM_PREVIEW, false) &&
+        // Sleep-triggered launches only stay alive while locked/asleep; inactivity launches stay on unlocked screen
+        if (!isFromInactivity &&
+            !manualPreview &&
             !PhantomCapabilityProbe.isDeviceLocked(this) &&
             !PhantomCapabilityProbe.isDeviceAsleep(this)
         ) {
@@ -54,20 +68,41 @@ class PhantomGestureActivity : ComponentActivity() {
             return
         }
 
-        if (intent.getBooleanExtra(EXTRA_FROM_SENSOR_WAKE, false)) {
+        container.setPhantomScreenActive(true, fromInactivity = isFromInactivity)
+
+        if (isFromInactivity) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (fromSensorWake) {
             pulseWakeScreenBriefly()
         }
 
-        unlockReceiver = PhantomScreenOffReceiver(
+        screenReceiver = PhantomScreenOffReceiver(
             onScreenOff = {
-                container.phantomModeController.sleepNow()
-                releaseBriefWakeLock()
+                if (isFromInactivity) {
+                    // User pressed Power while Phantom Mode was shown after inactivity:
+                    // Disable Phantom Mode only and pulse a brief wakeup so the phone does not stay asleep.
+                    dismissedByPower = true
+                    dismissNotified = true
+                    container.phantomModeController.reset()
+                    releaseBriefWakeLock()
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    container.onPhantomDismissedByPower()
+                    finish()
+                } else {
+                    container.phantomModeController.sleepNow()
+                    releaseBriefWakeLock()
+                }
             },
             onUserUnlocked = {
-                container.phantomModeController.reset()
-                releaseBriefWakeLock()
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                finish()
+                if (!isFromInactivity) {
+                    dismissNotified = true
+                    container.phantomModeController.reset()
+                    releaseBriefWakeLock()
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    container.onPhantomDismissed()
+                    finish()
+                }
             }
         ).also { it.register(this) }
 
@@ -78,9 +113,9 @@ class PhantomGestureActivity : ComponentActivity() {
                 initialValue = AppSettings()
             )
 
-            // Pure-black OLED Keep-Touch-Ready flag lives ONLY while locked & explicitly enabled
-            LaunchedEffect(appSettings.phantomKeepTouchAwakeEnabled) {
-                if (appSettings.phantomKeepTouchAwakeEnabled) {
+            // Keep pure-black OLED screen touch-ready in inactivity mode or when explicitly enabled for sleep mode
+            LaunchedEffect(appSettings.phantomKeepTouchAwakeEnabled, isFromInactivity) {
+                if (isFromInactivity || appSettings.phantomKeepTouchAwakeEnabled) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -94,15 +129,19 @@ class PhantomGestureActivity : ComponentActivity() {
                     externalMediaState = externalMediaState,
                     bassState = bassState,
                     hapticsEnabled = appSettings.phantomHapticsEnabled,
-                    sleepArmedOnly = true,
+                    sleepArmedOnly = !isFromInactivity,
                     onMediaPrev = { container.mediaSessionManager.skipToPrevious() },
                     onMediaNext = { container.mediaSessionManager.skipToNext() },
                     onMediaPause = { container.mediaSessionManager.pause() },
                     onMediaPlay = { container.mediaSessionManager.play() },
                     onExit = {
+                        dismissNotified = true
                         container.phantomModeController.reset()
                         releaseBriefWakeLock()
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        if (!dismissedByPower) {
+                            container.onPhantomDismissed()
+                        }
                         finish()
                     }
                 )
@@ -113,27 +152,48 @@ class PhantomGestureActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        isFromInactivity = intent.getBooleanExtra(EXTRA_FROM_INACTIVITY, false)
         val sensorWake = intent.getBooleanExtra(EXTRA_FROM_SENSOR_WAKE, false)
-        configureLockscreenWindow(turnScreenOn = sensorWake)
+        dismissedByPower = false
+        dismissNotified = false
+        configureLockscreenWindow(showWhenLocked = !isFromInactivity, turnScreenOn = sensorWake)
+        if (isFromInactivity) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         if (sensorWake) {
             pulseWakeScreenBriefly()
         }
+        (applicationContext as? BassForgeApplication)?.container?.setPhantomScreenActive(true, fromInactivity = isFromInactivity)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (applicationContext as? BassForgeApplication)?.container?.setPhantomScreenActive(true, fromInactivity = isFromInactivity)
     }
 
     override fun onDestroy() {
         releaseBriefWakeLock()
-        unlockReceiver?.unregister(this)
-        unlockReceiver = null
+        screenReceiver?.unregister(this)
+        screenReceiver = null
+        val container = (applicationContext as? BassForgeApplication)?.container
+        if (!dismissNotified && container != null) {
+            dismissNotified = true
+            container.onPhantomDismissed()
+        }
         super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
-    private fun configureLockscreenWindow(turnScreenOn: Boolean) {
+    private fun configureLockscreenWindow(showWhenLocked: Boolean, turnScreenOn: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
+            setShowWhenLocked(showWhenLocked)
             setTurnScreenOn(turnScreenOn)
         } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            if (showWhenLocked) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            }
             if (turnScreenOn) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
             }
@@ -168,10 +228,25 @@ class PhantomGestureActivity : ComponentActivity() {
     companion object {
         const val EXTRA_MANUAL_ARM_PREVIEW = "extra_manual_arm_preview"
         const val EXTRA_FROM_SENSOR_WAKE = "extra_from_sensor_wake"
+        const val EXTRA_FROM_INACTIVITY = "extra_from_inactivity"
 
         fun launchForSleep(context: Context, fromSensorWake: Boolean = false) {
             val intent = Intent(context, PhantomGestureActivity::class.java).apply {
                 putExtra(EXTRA_FROM_SENSOR_WAKE, fromSensorWake)
+                putExtra(EXTRA_FROM_INACTIVITY, false)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            runCatching { context.startActivity(intent) }
+        }
+
+        fun launchForInactivity(context: Context) {
+            val intent = Intent(context, PhantomGestureActivity::class.java).apply {
+                putExtra(EXTRA_FROM_INACTIVITY, true)
+                putExtra(EXTRA_FROM_SENSOR_WAKE, false)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or

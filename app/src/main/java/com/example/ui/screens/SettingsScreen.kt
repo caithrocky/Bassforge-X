@@ -31,15 +31,22 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +69,7 @@ import com.example.domain.model.ExternalMediaSessionState
 import com.example.phantom.PhantomCapabilityProbe
 import com.example.phantom.PhantomCapabilityReport
 import com.example.phantom.PhantomHardwareSupport
+import com.example.phantom.PhantomInactivityScheduler
 import com.example.ui.components.BassForgePanel
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
@@ -95,6 +103,9 @@ fun SettingsScreen(
     onPhantomSleepTriggerChange: (Boolean) -> Unit = {},
     onPhantomKeepTouchAwakeChange: (Boolean) -> Unit = {},
     onPhantomSensorWakeChange: (Boolean) -> Unit = {},
+    onPhantomAutoInactivityChange: (Boolean) -> Unit = {},
+    onPhantomInactivityTimeoutChange: (Int) -> Unit = {},
+    onOverlayStatusRefreshed: () -> Unit = {},
     onOpenPhantomMode: () -> Unit = {},
     onRefreshTelemetry: () -> Unit,
     onResetProtectionCounters: () -> Unit,
@@ -108,6 +119,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayGranted = PhantomCapabilityProbe.canDrawOverlays(context)
+                onOverlayStatusRefreshed()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -362,7 +374,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 InfoCell(
                     label = "GESTURES (GLOWING WHITE SELF-DRAWING SIGNS)",
-                    value = "Swipe Left: Previous • Swipe Right: Next • Swipe Up: Pause • Swipe Down: Resume • Double Tap: Wake • Back / Hold: Exit",
+                    value = "Swipe Left: Previous • Swipe Right: Next • Swipe Up: Pause • Swipe Down: Resume • Double Tap / Power: Disable Phantom • Back / Hold: Exit",
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (phantomCapabilityReport.hasProximitySensor || phantomCapabilityReport.hasSignificantMotionSensor || phantomCapabilityReport.detectedWakeSensors.isNotEmpty()) {
@@ -378,6 +390,23 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                SettingToggleRow(
+                    title = "Auto-Enable After Inactivity (Background)",
+                    subtitle = if (overlayGranted) {
+                        "Turns on pure-black Phantom Mode automatically when phone is idle even in other apps; double tap or press Power to disable"
+                    } else {
+                        "Works in-app now. Grant Overlay above to also detect inactivity and launch from background apps"
+                    },
+                    checked = settings.phantomAutoInactivityEnabled,
+                    onCheckedChange = onPhantomAutoInactivityChange
+                )
+                if (settings.phantomAutoInactivityEnabled) {
+                    PhantomInactivityTimeoutControl(
+                        timeoutSeconds = settings.phantomInactivityTimeoutSeconds,
+                        onTimeoutChange = onPhantomInactivityTimeoutChange
+                    )
+                }
+                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
                 SettingToggleRow(
                     title = "Only Trigger When Phone Sleeps / Screen Off",
                     subtitle = "Arms the pure-black Phantom lockscreen when screen turns off during playback and closes automatically once unlocked",
@@ -621,6 +650,86 @@ private fun InfoCell(
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
         Spacer(Modifier.height(2.dp))
         Text(value, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhantomInactivityTimeoutControl(
+    timeoutSeconds: Int,
+    onTimeoutChange: (Int) -> Unit
+) {
+    var sliderVal by remember(timeoutSeconds) {
+        mutableFloatStateOf(timeoutSeconds.toFloat())
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(ConsoleRecess)
+            .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "INACTIVITY TIMEOUT",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+            ConsoleStatusPill(
+                text = PhantomInactivityScheduler.formatTimeout(sliderVal.toInt()),
+                color = CyanAccent
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Slider(
+            value = sliderVal,
+            onValueChange = { sliderVal = it },
+            onValueChangeFinished = {
+                onTimeoutChange(PhantomInactivityScheduler.clampTimeout(sliderVal.toInt()))
+            },
+            valueRange = PhantomInactivityScheduler.MIN_TIMEOUT_SECONDS.toFloat()..PhantomInactivityScheduler.MAX_TIMEOUT_SECONDS.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = CyanAccent,
+                activeTrackColor = ElectricBlue,
+                inactiveTrackColor = CardBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phantom_inactivity_slider")
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            PhantomInactivityScheduler.PRESET_TIMEOUTS_SECONDS.forEach { preset ->
+                val selected = timeoutSeconds == preset
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        sliderVal = preset.toFloat()
+                        onTimeoutChange(preset)
+                    },
+                    label = {
+                        Text(
+                            text = PhantomInactivityScheduler.formatTimeout(preset),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
+                        selectedLabelColor = CyanAccent
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                )
+            }
+        }
     }
 }
 
