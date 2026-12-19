@@ -173,7 +173,7 @@ fun HomeScreen(
             } else {
                 bassState.activeProfile.maxShelfGainDb
             }
-            val groundShakerBonus = if (bassState.groundShakerMode) 3.4f else 0f
+            val groundShakerBonus = if (bassState.groundShakerMode) 5.2f else 0f
             val boostExtra = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.5f
             val nightScale = if (bassState.nightMode) 0.65f else 1f
             ((rawShelf + groundShakerBonus + boostExtra) * (bassState.intensityPercent / 100f) * nightScale)
@@ -704,10 +704,17 @@ fun HomeScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val overlayReady = com.example.phantom.PhantomCapabilityProbe.canDrawOverlays(
+                                    androidx.compose.ui.platform.LocalContext.current
+                                )
                                 Text(
-                                    text = "Lockscreen & sleep gestures • Wave/lift wake • Glowing white signs",
+                                    text = if (overlayReady) {
+                                        "Lockscreen & sleep gestures • Wave/lift wake • Glowing white signs"
+                                    } else {
+                                        "Tap Settings -> Allow Overlay so Sleep Phantom launches over other apps"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted,
+                                    color = if (overlayReady) TextMuted else SignalAmber,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

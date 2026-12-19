@@ -378,8 +378,8 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
 
                     composable("phantom") {
                         androidx.compose.runtime.DisposableEffect(Unit) {
-                            vm.setPhantomScreenActive(true)
-                            onDispose { vm.onPhantomDismissed() }
+                            vm.setInAppPhantomOpen(true)
+                            onDispose { vm.setInAppPhantomOpen(false) }
                         }
                         PhantomModeScreen(
                             controller = vm.phantomModeController,

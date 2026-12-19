@@ -151,6 +151,24 @@ object PhantomCapabilityProbe {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
         return km.isKeyguardLocked
     }
+
+    /**
+     * Determines whether Phantom Mode should arm when the phone enters sleep (`ACTION_SCREEN_OFF`).
+     * Arms if Bass Engine is ON, MediaSession or Android AudioManager reports playback, or
+     * the user was actively in the app / Phantom screen when locking the phone.
+     */
+    fun shouldArmSleepPhantom(
+        isAppOpened: Boolean,
+        sleepTriggerEnabled: Boolean,
+        bassEnabled: Boolean,
+        mediaSessionPlaying: Boolean,
+        systemMusicActive: Boolean,
+        inAppForeground: Boolean,
+        inAppPhantomOpen: Boolean
+    ): Boolean {
+        if (!isAppOpened || !sleepTriggerEnabled) return false
+        return bassEnabled || mediaSessionPlaying || systemMusicActive || inAppForeground || inAppPhantomOpen
+    }
 }
 
 /**
@@ -161,6 +179,7 @@ object PhantomSensorWakeFilter {
     const val MIN_WAVE_COVER_MS = 120L
     const val MAX_WAVE_COVER_MS = 950L
     const val WAKE_COOLDOWN_MS = 1800L
+    const val LIFT_DELTA_THRESHOLD_MPS2 = 2.4f
 
     fun shouldTriggerWaveWake(
         coverDurationMs: Long,
@@ -173,10 +192,15 @@ object PhantomSensorWakeFilter {
     fun shouldTriggerMotionWake(
         timeSinceLastWakeMs: Long
     ): Boolean = timeSinceLastWakeMs >= WAKE_COOLDOWN_MS
+
+    fun shouldTriggerLiftWake(
+        accelDeltaMps2: Float,
+        timeSinceLastWakeMs: Long
+    ): Boolean = timeSinceLastWakeMs >= WAKE_COOLDOWN_MS && accelDeltaMps2 >= LIFT_DELTA_THRESHOLD_MPS2
 }
 
 /**
- * Monitors real device Proximity and Significant Motion wake sensors strictly while
+ * Monitors real device Proximity, Significant Motion, and Accelerometer pickup sensors strictly while
  * the screen is locked/asleep and Phantom Mode is armed. Zero battery drain when unlocked.
  */
 class PhantomSensorWakeMonitor(
@@ -187,10 +211,16 @@ class PhantomSensorWakeMonitor(
     private val sensorManager = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val proximitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private val sigMotionSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+    private val accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
     private var registered = false
     private var nearStartMs = 0L
     private var lastWakeMs = 0L
+    private var hasAccelBaseline = false
+    private var accelSampleCount = 0
+    private var lastAx = 0f
+    private var lastAy = 0f
+    private var lastAz = 0f
     private val maxRange = proximitySensor?.maximumRange ?: 5f
 
     private val triggerListener = object : TriggerEventListener() {
@@ -211,9 +241,16 @@ class PhantomSensorWakeMonitor(
         if (registered) return
         registered = true
         nearStartMs = 0L
+        hasAccelBaseline = false
+        accelSampleCount = 0
         if (proximitySensor != null) {
             runCatching {
                 sm.registerListener(this, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        }
+        if (accelSensor != null) {
+            runCatching {
+                sm.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_NORMAL)
             }
         }
         if (sigMotionSensor != null) {
@@ -227,6 +264,8 @@ class PhantomSensorWakeMonitor(
         if (!registered) return
         registered = false
         nearStartMs = 0L
+        hasAccelBaseline = false
+        accelSampleCount = 0
         sensorManager?.let { sm ->
             runCatching { sm.unregisterListener(this) }
             if (sigMotionSensor != null) {
@@ -236,18 +275,54 @@ class PhantomSensorWakeMonitor(
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event?.sensor?.type != Sensor.TYPE_PROXIMITY || event.values.isEmpty()) return
-        val dist = event.values[0]
-        val isNear = dist < maxRange.coerceAtMost(5f) && dist < 3.5f
-        val now = SystemClock.elapsedRealtime()
-        if (isNear) {
-            if (nearStartMs == 0L) nearStartMs = now
-        } else if (nearStartMs > 0L) {
-            val coveredMs = now - nearStartMs
-            nearStartMs = 0L
-            if (PhantomSensorWakeFilter.shouldTriggerWaveWake(coveredMs, now - lastWakeMs)) {
-                lastWakeMs = now
-                onWakeTriggered()
+        val e = event ?: return
+        when (e.sensor?.type) {
+            Sensor.TYPE_PROXIMITY -> {
+                if (e.values.isEmpty()) return
+                val dist = e.values[0]
+                val isNear = dist < maxRange.coerceAtMost(5f) && dist < 3.5f
+                val now = SystemClock.elapsedRealtime()
+                if (isNear) {
+                    if (nearStartMs == 0L) nearStartMs = now
+                } else if (nearStartMs > 0L) {
+                    val coveredMs = now - nearStartMs
+                    nearStartMs = 0L
+                    if (PhantomSensorWakeFilter.shouldTriggerWaveWake(coveredMs, now - lastWakeMs)) {
+                        lastWakeMs = now
+                        onWakeTriggered()
+                    }
+                }
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                if (e.values.size < 3) return
+                val ax = e.values[0]
+                val ay = e.values[1]
+                val az = e.values[2]
+                if (!hasAccelBaseline) {
+                    lastAx = ax
+                    lastAy = ay
+                    lastAz = az
+                    hasAccelBaseline = true
+                    accelSampleCount = 1
+                    return
+                }
+                accelSampleCount++
+                val delta = kotlin.math.sqrt(
+                    ((ax - lastAx) * (ax - lastAx) +
+                        (ay - lastAy) * (ay - lastAy) +
+                        (az - lastAz) * (az - lastAz)).toDouble()
+                ).toFloat()
+                // Smooth low-pass reference toward gravity orientation
+                lastAx = lastAx * 0.72f + ax * 0.28f
+                lastAy = lastAy * 0.72f + ay * 0.28f
+                lastAz = lastAz * 0.72f + az * 0.28f
+                val now = SystemClock.elapsedRealtime()
+                if (accelSampleCount >= 3 &&
+                    PhantomSensorWakeFilter.shouldTriggerLiftWake(delta, now - lastWakeMs)
+                ) {
+                    lastWakeMs = now
+                    onWakeTriggered()
+                }
             }
         }
     }

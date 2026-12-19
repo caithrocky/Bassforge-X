@@ -229,4 +229,47 @@ class BassForgeIntegrationTest {
             composeTestRule.onAllNodesWithTag("nav_home").fetchSemanticsNodes().isEmpty()
         )
     }
+
+    @Test
+    fun `100 percent volume level delivers stronger bass and clean loudness lift in Deep Bass and Ground Shaker`() {
+        val compat = com.example.audio.AudioCompatibilityManager()
+        val deepSync = compat.syncExternalEffects(
+            bassState = com.example.domain.model.BassEngineState(
+                isEnabled = true,
+                activeProfile = BassProfile.DEEP_BASS,
+                intensityPercent = 85,
+                groundShakerMode = false
+            ),
+            eqState = com.example.domain.model.EqualizerState(isEnabled = false),
+            volumeState = com.example.domain.model.VolumeEngineState(
+                normalGainPercent = 100,
+                enhancedGainDb = 5.0f,
+                volumeBoosterPercent = 100
+            )
+        )
+        val gsSync = compat.syncExternalEffects(
+            bassState = com.example.domain.model.BassEngineState(
+                isEnabled = true,
+                activeProfile = BassProfile.DEEP_BASS,
+                intensityPercent = 85,
+                groundShakerMode = true
+            ),
+            eqState = com.example.domain.model.EqualizerState(isEnabled = false),
+            volumeState = com.example.domain.model.VolumeEngineState(
+                normalGainPercent = 100,
+                enhancedGainDb = 5.0f,
+                volumeBoosterPercent = 100
+            )
+        )
+
+        org.junit.Assert.assertTrue(
+            "Deep Bass 100% appliedBoostDb (${deepSync.appliedBoostDb}) must be >= 18.0 dB",
+            deepSync.appliedBoostDb >= 18.0f
+        )
+        org.junit.Assert.assertTrue(
+            "Ground Shaker 100% appliedBoostDb (${gsSync.appliedBoostDb}) must exceed Deep Bass (${deepSync.appliedBoostDb})",
+            gsSync.appliedBoostDb > deepSync.appliedBoostDb
+        )
+        compat.releaseEffects()
+    }
 }

@@ -313,4 +313,96 @@ class PhantomModeTest {
         runCurrent()
         assertEquals(1, triggers)
     }
+
+    @Test
+    fun `sleep phantom arming rules cover system music foreground and default touch awake`() {
+        assertTrue(
+            "Keep touch ready defaults to true so sleep gestures register without hardware panel off",
+            com.example.data.AppSettings().phantomKeepTouchAwakeEnabled
+        )
+        assertTrue(
+            PhantomCapabilityProbe.shouldArmSleepPhantom(
+                isAppOpened = true,
+                sleepTriggerEnabled = true,
+                bassEnabled = false,
+                mediaSessionPlaying = false,
+                systemMusicActive = true,
+                inAppForeground = false,
+                inAppPhantomOpen = false
+            )
+        )
+        assertTrue(
+            PhantomCapabilityProbe.shouldArmSleepPhantom(
+                isAppOpened = true,
+                sleepTriggerEnabled = true,
+                bassEnabled = false,
+                mediaSessionPlaying = false,
+                systemMusicActive = false,
+                inAppForeground = true,
+                inAppPhantomOpen = false
+            )
+        )
+        assertFalse(
+            PhantomCapabilityProbe.shouldArmSleepPhantom(
+                isAppOpened = true,
+                sleepTriggerEnabled = true,
+                bassEnabled = false,
+                mediaSessionPlaying = false,
+                systemMusicActive = false,
+                inAppForeground = false,
+                inAppPhantomOpen = false
+            )
+        )
+        assertFalse(
+            PhantomCapabilityProbe.shouldArmSleepPhantom(
+                isAppOpened = true,
+                sleepTriggerEnabled = false,
+                bassEnabled = true,
+                mediaSessionPlaying = true,
+                systemMusicActive = true,
+                inAppForeground = true,
+                inAppPhantomOpen = true
+            )
+        )
+        assertTrue(
+            com.example.phantom.PhantomSensorWakeFilter.shouldTriggerLiftWake(
+                accelDeltaMps2 = 3.2f,
+                timeSinceLastWakeMs = 2000L
+            )
+        )
+        assertFalse(
+            com.example.phantom.PhantomSensorWakeFilter.shouldTriggerLiftWake(
+                accelDeltaMps2 = 1.0f,
+                timeSinceLastWakeMs = 2000L
+            )
+        )
+    }
+
+    @Test
+    fun `PhantomGestureActivity stays alive on sleep launch holds keepScreenOn and closes on unlock`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sleepIntent = android.content.Intent(context, com.example.phantom.PhantomGestureActivity::class.java).apply {
+            putExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_SLEEP_TRIGGER, true)
+            putExtra(com.example.phantom.PhantomGestureActivity.EXTRA_KEEP_TOUCH_BLACK, true)
+            putExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_INACTIVITY, false)
+        }
+        val controller = org.robolectric.Robolectric.buildActivity(
+            com.example.phantom.PhantomGestureActivity::class.java,
+            sleepIntent
+        ).create().start().resume()
+
+        val activity = controller.get()
+        assertFalse(
+            "Sleep launch must not prematurely finish during Android lock-delay grace window",
+            activity.isFinishing
+        )
+        val hasKeepScreenOn = (activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        assertTrue("Pure-black sleep touch mode must keep touch screen active", hasKeepScreenOn)
+        assertTrue(activity.window.attributes.screenBrightness <= 0.02f)
+
+        // Unlock broadcast dismisses sleep-triggered PhantomGestureActivity cleanly
+        activity.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_USER_PRESENT))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue("Unlocking device must dismiss sleep Phantom Mode", activity.isFinishing)
+    }
 }

@@ -164,10 +164,10 @@ class VolumeEnhancementEngine(
         // Dynamic Loudness boost: lifts perceived fullness and loudness contour smoothly
         val systemRatio = st.systemVolumeCurrent.toDouble() / max(1, st.systemVolumeMax).toDouble()
         val loudnessFactor = if (st.dynamicLoudnessEnabled) {
-            val baseContourDb = 1.8
+            val baseContourDb = 2.8
             val lowVolExtraDb = (1.0 - systemRatio) * 3.5
             val quietPassageExtraDb = if (rmsEnvelope < 0.24) (0.24 - rmsEnvelope) * 14.0 else 0.0
-            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 5.8)) / 20.0)
+            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 6.8)) / 20.0)
         } else {
             1.0
         }

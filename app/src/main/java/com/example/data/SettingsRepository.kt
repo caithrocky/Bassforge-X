@@ -25,7 +25,7 @@ data class AppSettings(
     val compatibilitySafeMode: Boolean = false,
     val phantomHapticsEnabled: Boolean = true,
     val phantomSleepTriggerEnabled: Boolean = true,
-    val phantomKeepTouchAwakeEnabled: Boolean = false,
+    val phantomKeepTouchAwakeEnabled: Boolean = true,
     val phantomSensorWakeEnabled: Boolean = true,
     val phantomAutoInactivityEnabled: Boolean = true,
     val phantomInactivityTimeoutSeconds: Int = PhantomInactivityScheduler.DEFAULT_TIMEOUT_SECONDS
@@ -61,7 +61,7 @@ class SettingsRepository(context: Context) {
             compatibilitySafeMode = prefs[Keys.COMPATIBILITY_SAFE_MODE] ?: false,
             phantomHapticsEnabled = prefs[Keys.PHANTOM_HAPTICS] ?: true,
             phantomSleepTriggerEnabled = prefs[Keys.PHANTOM_SLEEP_TRIGGER] ?: true,
-            phantomKeepTouchAwakeEnabled = prefs[Keys.PHANTOM_KEEP_TOUCH_AWAKE] ?: false,
+            phantomKeepTouchAwakeEnabled = prefs[Keys.PHANTOM_KEEP_TOUCH_AWAKE] ?: true,
             phantomSensorWakeEnabled = prefs[Keys.PHANTOM_SENSOR_WAKE] ?: true,
             phantomAutoInactivityEnabled = prefs[Keys.PHANTOM_AUTO_INACTIVITY] ?: true,
             phantomInactivityTimeoutSeconds = PhantomInactivityScheduler.clampTimeout(

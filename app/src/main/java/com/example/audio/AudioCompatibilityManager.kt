@@ -94,7 +94,7 @@ class AudioCompatibilityManager(
                 implementor = bassDesc?.implementor ?: "Not Present",
                 isAvailable = bassDesc != null,
                 attachedToSession = engineState.isActive && bassDesc != null,
-                notes = if (bassDesc != null) "Capped at strength 600/1000 for distortion-free sub weight" else "Missing in device audio_effects.xml"
+                notes = if (bassDesc != null) "Clean deep curve up to 720 (Deep) & 800/1000 (Ground Shaker)" else "Missing in device audio_effects.xml"
             ),
             EffectCapabilityItem(
                 name = "Graphic Equalizer",
@@ -198,8 +198,15 @@ class AudioCompatibilityManager(
 
         val nightScale = if (bassState.nightMode) 0.65f else 1.0f
         val boost01 = ((bassState.intensityPercent / 100f) * nightScale).coerceIn(0f, 1f)
-        val boosterExtraDb = ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 5.0f +
-            (volumeState.enhancedGainDb * 0.20f)
+        val isDeepProfile = bassState.activeProfile == BassProfile.DEEP_BASS ||
+            bassState.activeProfile == BassProfile.ULTRA_DEEP ||
+            bassState.activeProfile == BassProfile.CINEMA_BASS ||
+            bassState.activeProfile == BassProfile.CLUB_BASS
+        val normalLevel01 = (volumeState.volumeBoosterPercent.coerceIn(0, 100) / 100f)
+        val normalLevelLiftDb = normalLevel01 * 2.6f
+        val boosterExtraDb = normalLevelLiftDb +
+            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 6.5f +
+            (volumeState.enhancedGainDb * 0.30f)
 
         val userFreqs = eqState.bandMode.frequenciesHz
         val userGains = FloatArray(userFreqs.size) { idx ->
@@ -223,14 +230,22 @@ class AudioCompatibilityManager(
             userEqGainsDb = userGains,
             isBluetoothOutput = isBluetoothOutput,
             groundShakerMode = bassState.groundShakerMode,
-            compatibilityEqualizerMode = compatibilityEqualizerMode
+            compatibilityEqualizerMode = compatibilityEqualizerMode,
+            deepBassMode = isDeepProfile
         )
 
         refreshCapabilities()
 
-        val appliedBassDb = (if (bassState.groundShakerMode) 11.5f else 9.0f) * boost01 +
-            (boost01 * (if (bassState.groundShakerMode) 5.5f else 4.5f))
-        val bassLoad = (boost01 * (if (bassState.groundShakerMode) 0.86f else 0.78f)).coerceIn(0.10f, 0.92f)
+        val appliedBassDb = when {
+            bassState.groundShakerMode -> (13.0f + 6.8f) * boost01
+            isDeepProfile -> (11.2f + 5.6f) * boost01
+            else -> (9.0f + 4.5f) * boost01
+        }
+        val bassLoad = (boost01 * when {
+            bassState.groundShakerMode -> 0.88f
+            isDeepProfile -> 0.82f
+            else -> 0.78f
+        }).coerceIn(0.10f, 0.94f)
         return ExternalSyncTelemetry(
             appliedBoostDb = appliedBassDb + boosterExtraDb,
             configuredBassLoad = bassLoad,

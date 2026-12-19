@@ -60,6 +60,7 @@ class BassEngine(
         var lastBandGains: FloatArray = FloatArray(4) { Float.NaN },
         var lastLimiterProtection: Boolean? = null,
         var lastLimiterThresholdDb: Float = Float.NaN,
+        var lastLimiterPostGainDb: Float = Float.NaN,
         var lastBassEnabled: Boolean = false,
         var lastBassStrength: Int = -1,
         var lastFallbackEnabled: Boolean = false,
@@ -90,6 +91,7 @@ class BassEngine(
     private var targetExtraGainDb = 0f
     private var targetBluetoothOutput = false
     private var targetGroundShakerMode = false
+    private var targetDeepBassMode = false
     private var targetProtectionEnabled = true
     private var targetLimiterThresholdDb = DEFAULT_LIMITER_THRESHOLD_DB
     private var targetCompatibilityMode = false
@@ -136,28 +138,42 @@ class BassEngine(
         /**
          * Computes the 4 Pre-EQ bands in exact order:
          * Standard spec: centerHz (+9*b), centerHz*2.2 (+4.5*b), 350 Hz (-1.5*b), 20000 Hz (0 dB).
-         * Ground Shaker: deep sub anchor (36..48 Hz), +11.5*b main / +5.5*b shoulder / -2.4*b vocal clearance.
+         * Deep Bass mode: deeper sub anchor (<= 52 Hz), +11.2*b main / +5.6*b shoulder / -1.8*b vocal clearance.
+         * Ground Shaker: ultra-deep sub anchor (32..40 Hz), +13.0*b main / +6.8*b shoulder / -2.4*b vocal clearance.
          * Ensures strictly ascending frequencies for DynamicsProcessing.
          */
         fun computePreEqBands(
             boost01: Float,
             centerHz: Float,
-            groundShakerMode: Boolean = false
+            groundShakerMode: Boolean = false,
+            deepBassMode: Boolean = false
         ): List<PreEqBandSpec> {
             val b = boost01.coerceIn(0f, 1f)
-            val c = if (groundShakerMode) {
-                minOf(centerHz, 48f).coerceIn(36f, 48f)
-            } else {
-                centerHz.coerceIn(20f, 18000f)
+            val c = when {
+                groundShakerMode -> minOf(centerHz, 40f).coerceIn(32f, 40f)
+                deepBassMode -> minOf(centerHz, 52f).coerceIn(36f, 52f)
+                else -> centerHz.coerceIn(20f, 18000f)
             }
-            val band0Gain = if (groundShakerMode) 11.5f * b else 9.0f * b
-            val band1Freq = if (groundShakerMode) {
-                (c * 1.95f).coerceIn(c + 10f, 19500f)
-            } else {
-                (c * 2.2f).coerceIn(c + 10f, 19500f)
+            val band0Gain = when {
+                groundShakerMode -> 13.0f * b
+                deepBassMode -> 11.2f * b
+                else -> 9.0f * b
             }
-            val band1Gain = if (groundShakerMode) 5.5f * b else band0Gain * 0.5f
-            val band2Gain = if (groundShakerMode) -2.4f * b else -1.5f * b
+            val band1Freq = when {
+                groundShakerMode -> (c * 1.9f).coerceIn(c + 10f, 19500f)
+                deepBassMode -> (c * 2.0f).coerceIn(c + 10f, 19500f)
+                else -> (c * 2.2f).coerceIn(c + 10f, 19500f)
+            }
+            val band1Gain = when {
+                groundShakerMode -> 6.8f * b
+                deepBassMode -> 5.6f * b
+                else -> band0Gain * 0.5f
+            }
+            val band2Gain = when {
+                groundShakerMode -> -2.4f * b
+                deepBassMode -> -1.8f * b
+                else -> -1.5f * b
+            }
 
             val raw = listOf(
                 PreEqBandSpec(c, band0Gain),
@@ -176,10 +192,33 @@ class BassEngine(
             return sorted
         }
 
-        /** Hardware BassBoost strength capped strictly at 600/1000 for clean, distortion-free deep bass. */
+        /** Hardware BassBoost baseline strength capped strictly at 600/1000. */
         fun computeBassBoostStrength(boost01: Float): Short {
             val b = boost01.coerceIn(0f, 1f)
             return (MAX_BASS_BOOST_STRENGTH * b).roundToInt().coerceIn(0, MAX_BASS_BOOST_STRENGTH).toShort()
+        }
+
+        /**
+         * Clean extended hardware BassBoost strength staying well below the 900-1000 clip wall:
+         * - Standard: <= 600
+         * - Deep Bass mode: <= 720 (680 on Bluetooth)
+         * - Ground Shaker mode: <= 800 (740 on Bluetooth)
+         */
+        fun computeEffectiveBassBoostStrength(
+            boost01: Float,
+            groundShakerMode: Boolean = false,
+            deepBassMode: Boolean = false,
+            isBluetoothOutput: Boolean = false
+        ): Short {
+            val b = boost01.coerceIn(0f, 1f)
+            val cap = when {
+                groundShakerMode && isBluetoothOutput -> 740
+                groundShakerMode -> 800
+                deepBassMode && isBluetoothOutput -> 680
+                deepBassMode -> 720
+                else -> MAX_BASS_BOOST_STRENGTH
+            }
+            return (cap * b).roundToInt().coerceIn(0, cap).toShort()
         }
 
         /**
@@ -191,7 +230,8 @@ class BassEngine(
             bandMaxHz: Float,
             boost01: Float,
             centerHz: Float,
-            groundShakerMode: Boolean = false
+            groundShakerMode: Boolean = false,
+            deepBassMode: Boolean = false
         ): Float {
             val b = boost01.coerceIn(0f, 1f)
             if (b <= 0.001f) return 0f
@@ -200,11 +240,37 @@ class BassEngine(
             val safeMax = bandMaxHz.coerceAtLeast(safeMin + 1f)
             val bandCenter = kotlin.math.sqrt(safeMin * safeMax)
 
-            val effCenter = if (groundShakerMode) minOf(centerHz, 48f).coerceAtLeast(36f) else centerHz
-            val mainGain = if (groundShakerMode) 11.5f * b else 9.0f * b
-            val shoulderHz = (effCenter * if (groundShakerMode) 1.95f else 2.2f).coerceIn(effCenter + 10f, 19500f)
-            val shoulderGain = if (groundShakerMode) 5.5f * b else mainGain * 0.5f
-            val vocalDipGain = if (groundShakerMode) -2.4f * b else -1.5f * b
+            val effCenter = when {
+                groundShakerMode -> minOf(centerHz, 40f).coerceAtLeast(32f)
+                deepBassMode -> minOf(centerHz, 52f).coerceAtLeast(36f)
+                else -> centerHz
+            }
+            val mainGain = when {
+                groundShakerMode -> 13.0f * b
+                deepBassMode -> 11.2f * b
+                else -> 9.0f * b
+            }
+            val shoulderMul = when {
+                groundShakerMode -> 1.9f
+                deepBassMode -> 2.0f
+                else -> 2.2f
+            }
+            val shoulderHz = (effCenter * shoulderMul).coerceIn(effCenter + 10f, 19500f)
+            val shoulderGain = when {
+                groundShakerMode -> 6.8f * b
+                deepBassMode -> 5.6f * b
+                else -> mainGain * 0.5f
+            }
+            val vocalDipGain = when {
+                groundShakerMode -> -1.8f * b
+                deepBassMode -> -1.4f * b
+                else -> -1.5f * b
+            }
+            val upperClamp = when {
+                groundShakerMode -> 13.5f
+                deepBassMode -> 12.8f
+                else -> 12.0f
+            }
 
             fun proximity(targetHz: Float, widthOctaves: Float): Float {
                 if (targetHz in safeMin..safeMax) return 1.0f
@@ -216,7 +282,7 @@ class BassEngine(
             val shoulderContrib = shoulderGain * proximity(shoulderHz, 0.9f)
             val dipContrib = vocalDipGain * proximity(VOCAL_CLEARANCE_HZ, 0.75f)
 
-            return (mainContrib + shoulderContrib + dipContrib).coerceIn(-6.0f, 12.0f)
+            return (mainContrib + shoulderContrib + dipContrib).coerceIn(-6.0f, upperClamp)
         }
     }
 
@@ -291,7 +357,8 @@ class BassEngine(
         immediate: Boolean = false,
         isBluetoothOutput: Boolean = false,
         groundShakerMode: Boolean = false,
-        compatibilityEqualizerMode: Boolean = false
+        compatibilityEqualizerMode: Boolean = false,
+        deepBassMode: Boolean = false
     ) {
         if (!enabled) {
             disableAndReleaseAll()
@@ -300,9 +367,9 @@ class BassEngine(
 
         val clampedBoost = boost01.coerceIn(0f, 1f)
         val clampedCenter = centerHz.coerceIn(20f, 18000f)
-        val clampedExtra = extraVolumeGainDb.coerceIn(0f, 10.5f)
-        val btSafetyMargin = if (isBluetoothOutput && (clampedExtra > 1.0f || clampedBoost > 0.72f || groundShakerMode)) {
-            ((clampedExtra / 10.5f) * 0.9f + (clampedBoost * 0.5f) + (if (groundShakerMode) 0.35f else 0f))
+        val clampedExtra = extraVolumeGainDb.coerceIn(0f, 11.5f)
+        val btSafetyMargin = if (isBluetoothOutput && (clampedExtra > 1.5f || clampedBoost > 0.72f || groundShakerMode)) {
+            ((clampedExtra / 11.5f) * 0.9f + (clampedBoost * 0.5f) + (if (groundShakerMode) 0.35f else 0f))
                 .coerceIn(0f, 1.6f)
         } else 0f
         val effectiveThreshold = (minOf(DEFAULT_LIMITER_THRESHOLD_DB, limiterThresholdDb) - btSafetyMargin)
@@ -320,6 +387,7 @@ class BassEngine(
             targetExtraGainDb = clampedExtra
             targetBluetoothOutput = isBluetoothOutput
             targetGroundShakerMode = groundShakerMode
+            targetDeepBassMode = deepBassMode
             targetProtectionEnabled = protectionEnabled
             targetLimiterThresholdDb = effectiveThreshold
             targetCompatibilityMode = compatibilityEqualizerMode
@@ -489,7 +557,7 @@ class BassEngine(
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
     private fun createValidatedDynamicsProcessing(sessionId: Int): DynamicsProcessing? {
-        val initialBands = computePreEqBands(0f, targetCenterHz, targetGroundShakerMode)
+        val initialBands = computePreEqBands(0f, targetCenterHz, targetGroundShakerMode, targetDeepBassMode)
         val initialRelease = if (targetGroundShakerMode) GROUND_SHAKER_RELEASE_MS else LIMITER_RELEASE_MS
 
         val variants = intArrayOf(
@@ -561,19 +629,25 @@ class BassEngine(
         limiterThresholdDb: Float
     ) {
         val gsMode = targetGroundShakerMode
+        val deepMode = targetDeepBassMode
         val inputGainDb = computeInputGainDb(
             boost01 = boost01,
             extraVolumeGainDb = extraGainDb,
             groundShakerMode = gsMode
         )
-        val preEqBands = computePreEqBands(boost01, centerHz, gsMode)
+        val preEqBands = computePreEqBands(boost01, centerHz, gsMode, deepMode)
         val btBassTaper = if (targetBluetoothOutput && (extraGainDb > 2.5f || gsMode)) {
             val baseTaper = if (extraGainDb > 2.5f) (1.0f - ((extraGainDb - 2.5f) / 24.0f)) else 1.0f
-            (baseTaper * (if (gsMode) 0.94f else 1.0f)).coerceIn(0.72f, 1.0f)
+            (baseTaper * (if (gsMode) 0.94f else 1.0f)).coerceIn(0.75f, 1.0f)
         } else 1.0f
-        val bassStrength = computeBassBoostStrength(
-            (boost01 * (if (gsMode) 1.08f else 1.0f)).coerceIn(0f, 1f) * btBassTaper
+        val bassStrength = computeEffectiveBassBoostStrength(
+            boost01 = (boost01 * btBassTaper).coerceIn(0f, 1f),
+            groundShakerMode = gsMode,
+            deepBassMode = deepMode,
+            isBluetoothOutput = targetBluetoothOutput
         ).toInt()
+        // Post-limiter makeup brings 100%-level volume cleanly up (+2.8..+7.5 dB) after headroom protection
+        val dpPostGainDb = (2.8f * boost01 + extraGainDb * 0.52f).coerceIn(0f, 7.5f)
 
         bundles.values.forEach { bundle ->
             val dp = bundle.dynamics
@@ -603,7 +677,9 @@ class BassEngine(
                     if (bundle.lastLimiterProtection != targetProtectionEnabled ||
                         lastLimiterGroundShaker != gsMode ||
                         bundle.lastLimiterThresholdDb.isNaN() ||
-                        abs(limiterThresholdDb - bundle.lastLimiterThresholdDb) >= 0.1f
+                        abs(limiterThresholdDb - bundle.lastLimiterThresholdDb) >= 0.1f ||
+                        bundle.lastLimiterPostGainDb.isNaN() ||
+                        abs(dpPostGainDb - bundle.lastLimiterPostGainDb) >= 0.12f
                     ) {
                         val limiter = DynamicsProcessing.Limiter(
                             true,
@@ -613,11 +689,12 @@ class BassEngine(
                             if (gsMode) GROUND_SHAKER_RELEASE_MS else LIMITER_RELEASE_MS,
                             LIMITER_RATIO,
                             limiterThresholdDb,
-                            0f
+                            dpPostGainDb
                         )
                         dp.setLimiterAllChannelsTo(limiter)
                         bundle.lastLimiterProtection = targetProtectionEnabled
                         bundle.lastLimiterThresholdDb = limiterThresholdDb
+                        bundle.lastLimiterPostGainDb = dpPostGainDb
                         lastLimiterGroundShaker = gsMode
                     }
 
@@ -638,7 +715,7 @@ class BassEngine(
                 }
             }
 
-            // Hardware BassBoost strictly capped at <= 600/1000, debounced to prevent clicks
+            // Hardware BassBoost (up to 600 standard, 720 Deep, 800 Ground Shaker)
             bundle.bassBoost?.let { bb ->
                 runCatching {
                     val shouldEnable = bassStrength > 0
@@ -673,7 +750,7 @@ class BassEngine(
                     val levelRange = eq.bandLevelRange
                     val minMb = levelRange[0].toInt()
                     val maxMb = levelRange[1].toInt()
-                    val headroomCutDb = -(boost01 * 1.8f)
+                    val cleanVolumeLiftDb = (boost01 * 2.0f) + (extraGainDb * 0.48f)
 
                     for (b in 0 until numBands) {
                         val rangeHz = eq.getBandFreqRange(b.toShort())
@@ -684,12 +761,17 @@ class BassEngine(
                             bandMaxHz = bandMaxHz,
                             boost01 = boost01,
                             centerHz = centerHz,
-                            groundShakerMode = gsMode
+                            groundShakerMode = gsMode,
+                            deepBassMode = deepMode
                         )
                         val eqDb = if (targetUserEqEnabled) {
                             sampleUserEqForBand(bandMinHz, bandMaxHz)
                         } else 0f
-                        val totalDb = bassDb + eqDb + extraGainDb * 0.55f + headroomCutDb
+                        val totalDb = if (bassDb > 1.0f) {
+                            (bassDb + eqDb + (extraGainDb * 0.45f)).coerceAtMost(13.5f)
+                        } else {
+                            (bassDb + eqDb + cleanVolumeLiftDb).coerceAtMost(9.0f)
+                        }
                         val mb = (totalDb * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
                         if (prevLevels[b] == Short.MIN_VALUE || abs(mb - prevLevels[b]) >= 20) {
                             eq.setBandLevel(b.toShort(), mb)
@@ -796,14 +878,24 @@ class BassEngine(
         val hasFallbackEq = bundles.values.any { it.fallbackEqualizer != null }
         val boost = if (targetEnabled) currentBoost01 else 0f
         val gsMode = targetEnabled && targetGroundShakerMode
+        val deepMode = targetEnabled && targetDeepBassMode
         val inputGain = if (targetEnabled) {
             computeInputGainDb(boost, currentExtraGainDb, gsMode)
         } else 0f
         val preBass = if (targetEnabled) {
-            (if (gsMode) 11.5f else 9.0f) * boost
+            when {
+                gsMode -> 13.0f * boost
+                deepMode -> 11.2f * boost
+                else -> 9.0f * boost
+            }
         } else 0f
         val bbStrength = if (targetEnabled) {
-            computeBassBoostStrength(boost).toInt()
+            computeEffectiveBassBoostStrength(
+                boost01 = boost,
+                groundShakerMode = gsMode,
+                deepBassMode = deepMode,
+                isBluetoothOutput = targetBluetoothOutput
+            ).toInt()
         } else 0
 
         _telemetry.value = EngineTelemetry(

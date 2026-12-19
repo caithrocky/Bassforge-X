@@ -216,6 +216,10 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setInAppPhantomOpen(open: Boolean) {
+        container.setInAppPhantomOpen(open)
+    }
+
     fun setPhantomScreenActive(active: Boolean) {
         container.setPhantomScreenActive(active, fromInactivity = false)
     }

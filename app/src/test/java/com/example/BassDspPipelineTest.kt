@@ -391,36 +391,96 @@ class BassDspPipelineTest {
     }
 
     @Test
-    fun `groundShaker fallback equalizer curve stays safely clamped and clears vocals`() {
+    fun `groundShaker and deepBass curves anchor deeper while staying distortion-free`() {
+        val deepBands = com.example.audio.BassEngine.computePreEqBands(
+            boost01 = 1.0f,
+            centerHz = 70f,
+            groundShakerMode = false,
+            deepBassMode = true
+        )
+        val gsBands = com.example.audio.BassEngine.computePreEqBands(
+            boost01 = 1.0f,
+            centerHz = 70f,
+            groundShakerMode = true,
+            deepBassMode = true
+        )
         val gsFallbackSub = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 30f,
             bandMaxHz = 90f,
             boost01 = 1.0f,
             centerHz = 70f,
-            groundShakerMode = true
+            groundShakerMode = true,
+            deepBassMode = true
         )
         val gsFallbackVocal = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 300f,
             bandMaxHz = 450f,
             boost01 = 1.0f,
             centerHz = 70f,
-            groundShakerMode = true
+            groundShakerMode = true,
+            deepBassMode = true
         )
 
-        assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be strong yet <= 12.0 dB", gsFallbackSub in 9.0f..12.0f)
-        assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.5 dB", gsFallbackVocal < -1.5f)
+        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit deep <= 52 Hz", deepBands[0].cutoffHz <= 52f)
+        assertTrue("Deep Bass sub lift (${deepBands[0].gainDb} dB) must be >= 11.0 dB", deepBands[0].gainDb >= 11.0f)
+        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit ultra-deep <= 40 Hz", gsBands[0].cutoffHz <= 40f)
+        assertTrue("Ground Shaker sub lift (${gsBands[0].gainDb} dB) must exceed Deep Bass", gsBands[0].gainDb > deepBands[0].gainDb)
+        assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be deep yet <= 13.5 dB", gsFallbackSub in 10.5f..13.5f)
+        assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.0 dB", gsFallbackVocal < -1.0f)
+        assertEquals(720.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
+        assertEquals(800.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
+        assertEquals(740.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
     }
 
     @Test
-    fun `inputGain applies extraVolumeGainDb headroom scaling smoothly without collapsing`() {
-        val base = com.example.audio.BassEngine.computeInputGainDb(boost01 = 0.8f, extraVolumeGainDb = 0f, groundShakerMode = false)
-        val boosted = com.example.audio.BassEngine.computeInputGainDb(boost01 = 0.8f, extraVolumeGainDb = 6.0f, groundShakerMode = false)
-        val gsBase = com.example.audio.BassEngine.computeInputGainDb(boost01 = 1.0f, extraVolumeGainDb = 0f, groundShakerMode = true)
-        val gsBoosted = com.example.audio.BassEngine.computeInputGainDb(boost01 = 1.0f, extraVolumeGainDb = 8.0f, groundShakerMode = true)
+    fun `100 percent volume level delivers positive overall volume lift without overdrive clipping`() {
+        val protection = SpeakerProtectionEngine().apply {
+            configureSampleRate(48000)
+            updateConfig(ProtectionConfig(limiterEnabled = true, limiterCeilingDb = -0.8f))
+        }
+        val bass = BassDSPProcessor(protection).apply {
+            configureSampleRate(48000)
+            setSafeHighPassHz(22f, maxSafeGainDb = 24f)
+            setSmartBassAdaptation(false)
+            setProfile(BassProfile.DEEP_BASS)
+            setIntensityPercent(90)
+        }
+        val volume = com.example.dsp.VolumeEnhancementEngine(audioManager = null).apply {
+            configureSampleRate(48000)
+            applyProfileSettings(normalGainPercent = 100, enhancedGainDb = 5.0f, volumeBoosterPercent = 100)
+            setDynamicLoudness(true)
+            setAutoLevelBalance(false)
+        }
 
-        assertTrue("Extra volume gain ($boosted dB) must lift above base headroom ($base dB)", boosted > base)
-        assertTrue("Ground Shaker extra volume ($gsBoosted dB) must lift above base ($gsBase dB)", gsBoosted > gsBase)
-        assertTrue("Headroom must stay safely capped <= 3.8 dB", boosted <= 3.8f && gsBoosted <= 3.8f)
+        val frames = 8192
+        val dry = DoubleArray(frames) { i ->
+            0.14 * sin(2.0 * PI * 40.0 * i / 48000.0) + 0.08 * sin(2.0 * PI * 1000.0 * i / 48000.0)
+        }
+        val dryRms = rms(dry, frames)
+
+        val deepL = dry.copyOf()
+        val deepR = dry.copyOf()
+        bass.setGroundShakerMode(false)
+        bass.processStereoBuffer(deepL, deepR, frames)
+        volume.processStereoBuffer(deepL, deepR, frames)
+        protection.processStereoBuffer(deepL, deepR, frames)
+        val deepRms = rms(deepL, frames)
+
+        bass.resetFilterStates()
+        volume.resetState()
+        val gsL = dry.copyOf()
+        val gsR = dry.copyOf()
+        bass.setGroundShakerMode(true)
+        bass.processStereoBuffer(gsL, gsR, frames)
+        volume.processStereoBuffer(gsL, gsR, frames)
+        protection.processStereoBuffer(gsL, gsR, frames)
+        val gsRms = rms(gsL, frames)
+        val gsPeak = gsL.maxOf { abs(it) }
+
+        assertTrue("100% Deep Bass RMS ($deepRms) should lift cleanly above dry ($dryRms)", deepRms > dryRms * 1.8)
+        assertTrue("100% Ground Shaker RMS ($gsRms) should exceed Deep Bass ($deepRms)", gsRms > deepRms)
+        assertTrue("100% Volume engine gain (${volume.state.value.effectiveOutputHeadroomDb} dB) must be positive", volume.state.value.effectiveOutputHeadroomDb > 4.0f)
+        assertTrue("Protection limiter keeps 100% peak ($gsPeak) distortion-free", gsPeak <= 0.96)
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
