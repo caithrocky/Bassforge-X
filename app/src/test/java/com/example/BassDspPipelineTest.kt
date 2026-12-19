@@ -421,15 +421,15 @@ class BassDspPipelineTest {
             deepBassMode = true
         )
 
-        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit deep <= 52 Hz", deepBands[0].cutoffHz <= 52f)
-        assertTrue("Deep Bass sub lift (${deepBands[0].gainDb} dB) must be >= 11.0 dB", deepBands[0].gainDb >= 11.0f)
-        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit ultra-deep <= 40 Hz", gsBands[0].cutoffHz <= 40f)
+        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit deep <= 44 Hz", deepBands[0].cutoffHz <= 44f)
+        assertTrue("Deep Bass sub lift (${deepBands[0].gainDb} dB) must be >= 16.0 dB", deepBands[0].gainDb >= 16.0f)
+        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit ultra-deep <= 34 Hz", gsBands[0].cutoffHz <= 34f)
         assertTrue("Ground Shaker sub lift (${gsBands[0].gainDb} dB) must exceed Deep Bass", gsBands[0].gainDb > deepBands[0].gainDb)
         assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be deep yet <= 13.5 dB", gsFallbackSub in 10.5f..13.5f)
         assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.0 dB", gsFallbackVocal < -1.0f)
-        assertEquals(860.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
-        assertEquals(960.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
-        assertEquals(880.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
+        assertEquals(940.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
+        assertEquals(1000.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
+        assertEquals(940.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
 
         val presenceLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
             bandMinHz = 1800f,

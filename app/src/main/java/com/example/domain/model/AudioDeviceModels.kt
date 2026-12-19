@@ -1,12 +1,12 @@
 package com.example.domain.model
 
 enum class OutputDeviceType(val displayName: String, val recommendedHighPassHz: Float, val maxSafeBassGainDb: Float) {
-    BLUETOOTH_SPEAKER("Bluetooth Speaker", 28f, 22.5f),
-    BLUETOOTH_HEADPHONES("Bluetooth Headphones", 20f, 23.0f),
-    WIRED_HEADPHONES("Wired Headphones", 20f, 23.5f),
-    USB_AUDIO("USB DAC / Audio", 20f, 24.0f),
-    PHONE_SPEAKER("Phone Speaker", 34f, 21.5f),
-    UNKNOWN("Audio Output", 28f, 22.0f)
+    BLUETOOTH_SPEAKER("Bluetooth Speaker", 24f, 23.5f),
+    BLUETOOTH_HEADPHONES("Bluetooth Headphones", 18f, 24.5f),
+    WIRED_HEADPHONES("Wired Headphones", 18f, 24.5f),
+    USB_AUDIO("USB DAC / Audio", 18f, 25.0f),
+    PHONE_SPEAKER("Phone Speaker", 28f, 23.0f),
+    UNKNOWN("Audio Output", 24f, 23.0f)
 }
 
 data class AudioDeviceSnapshot(
@@ -25,7 +25,7 @@ data class SpeakerProfile(
     val deviceType: OutputDeviceType,
     val bassEnabled: Boolean = true,
     val bassProfile: BassProfile = BassProfile.DEEP_BASS,
-    val bassIntensityPercent: Int = 85,
+    val bassIntensityPercent: Int = 90,
     val enhancedGainDb: Float = 6.0f,
     val volumeBoosterPercent: Int = 100,
     val normalGainPercent: Int = 100,
@@ -39,7 +39,7 @@ data class SpeakerProfile(
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
     val groundShakerMode: Boolean = false,
-    val selectedCenterHz: Float = 70f,
+    val selectedCenterHz: Float = 55f,
     val safeHighPassHz: Float = deviceType.recommendedHighPassHz,
     val lastUsedTimestamp: Long = System.currentTimeMillis()
 )

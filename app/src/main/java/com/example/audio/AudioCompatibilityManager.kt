@@ -238,13 +238,13 @@ class AudioCompatibilityManager(
         refreshCapabilities()
 
         val appliedBassDb = when {
-            bassState.groundShakerMode -> (15.0f + 10.2f) * boost01
-            isDeepProfile -> (14.0f + 8.4f) * boost01
+            bassState.groundShakerMode -> (18.5f + 14.2f) * boost01
+            isDeepProfile -> (16.5f + 12.5f) * boost01
             else -> (9.0f + 4.5f) * boost01
         }
         val bassLoad = (boost01 * when {
-            bassState.groundShakerMode -> 0.92f
-            isDeepProfile -> 0.86f
+            bassState.groundShakerMode -> 0.94f
+            isDeepProfile -> 0.88f
             else -> 0.78f
         }).coerceIn(0.10f, 0.94f)
         return ExternalSyncTelemetry(
