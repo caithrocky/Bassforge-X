@@ -5,8 +5,8 @@ enum class OutputDeviceType(val displayName: String, val recommendedHighPassHz: 
     BLUETOOTH_HEADPHONES("Bluetooth Headphones", 20f, 23.0f),
     WIRED_HEADPHONES("Wired Headphones", 20f, 23.5f),
     USB_AUDIO("USB DAC / Audio", 20f, 24.0f),
-    PHONE_SPEAKER("Phone Speaker", 48f, 18.0f),
-    UNKNOWN("Audio Output", 30f, 21.5f)
+    PHONE_SPEAKER("Phone Speaker", 34f, 21.5f),
+    UNKNOWN("Audio Output", 28f, 22.0f)
 }
 
 data class AudioDeviceSnapshot(
@@ -25,8 +25,8 @@ data class SpeakerProfile(
     val deviceType: OutputDeviceType,
     val bassEnabled: Boolean = true,
     val bassProfile: BassProfile = BassProfile.DEEP_BASS,
-    val bassIntensityPercent: Int = 75,
-    val enhancedGainDb: Float = 5.0f,
+    val bassIntensityPercent: Int = 85,
+    val enhancedGainDb: Float = 6.0f,
     val volumeBoosterPercent: Int = 100,
     val normalGainPercent: Int = 100,
     val eqEnabled: Boolean = false,

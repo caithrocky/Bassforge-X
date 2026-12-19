@@ -1,5 +1,7 @@
 package com.example.phantom
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -259,27 +261,24 @@ class PhantomGestureActivity : ComponentActivity() {
         const val EXTRA_FROM_SLEEP_TRIGGER = "extra_from_sleep_trigger"
         const val EXTRA_KEEP_TOUCH_BLACK = "extra_keep_touch_black"
 
-        fun launchForSleep(
+        fun createSleepIntent(
             context: Context,
             fromSensorWake: Boolean = false,
             keepTouchBlack: Boolean = true
-        ) {
-            val intent = Intent(context, PhantomGestureActivity::class.java).apply {
-                putExtra(EXTRA_FROM_SLEEP_TRIGGER, true)
-                putExtra(EXTRA_FROM_SENSOR_WAKE, fromSensorWake)
-                putExtra(EXTRA_FROM_INACTIVITY, false)
-                putExtra(EXTRA_KEEP_TOUCH_BLACK, keepTouchBlack)
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                )
-            }
-            runCatching { context.startActivity(intent) }
+        ): Intent = Intent(context, PhantomGestureActivity::class.java).apply {
+            putExtra(EXTRA_FROM_SLEEP_TRIGGER, true)
+            putExtra(EXTRA_FROM_SENSOR_WAKE, fromSensorWake)
+            putExtra(EXTRA_FROM_INACTIVITY, false)
+            putExtra(EXTRA_KEEP_TOUCH_BLACK, keepTouchBlack)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
         }
 
-        fun launchForInactivity(context: Context) {
-            val intent = Intent(context, PhantomGestureActivity::class.java).apply {
+        fun createInactivityIntent(context: Context): Intent =
+            Intent(context, PhantomGestureActivity::class.java).apply {
                 putExtra(EXTRA_FROM_INACTIVITY, true)
                 putExtra(EXTRA_FROM_SLEEP_TRIGGER, false)
                 putExtra(EXTRA_FROM_SENSOR_WAKE, false)
@@ -290,7 +289,85 @@ class PhantomGestureActivity : ComponentActivity() {
                         Intent.FLAG_ACTIVITY_SINGLE_TOP
                 )
             }
-            runCatching { context.startActivity(intent) }
+
+        fun launchForSleep(
+            context: Context,
+            fromSensorWake: Boolean = false,
+            keepTouchBlack: Boolean = true
+        ) {
+            val intent = createSleepIntent(context, fromSensorWake, keepTouchBlack)
+            launchBackgroundSafeActivity(
+                context = context,
+                intent = intent,
+                requestCode = if (fromSensorWake) 9402 else 9401,
+                wakeScreenFirst = fromSensorWake || keepTouchBlack
+            )
+        }
+
+        fun launchForInactivity(context: Context) {
+            val intent = createInactivityIntent(context)
+            launchBackgroundSafeActivity(
+                context = context,
+                intent = intent,
+                requestCode = 9403,
+                wakeScreenFirst = false
+            )
+        }
+
+        @Suppress("DEPRECATION")
+        private fun launchBackgroundSafeActivity(
+            context: Context,
+            intent: Intent,
+            requestCode: Int,
+            wakeScreenFirst: Boolean
+        ) {
+            if (wakeScreenFirst) {
+                runCatching {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.newWakeLock(
+                        PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "BassForgeX:PhantomPreLaunchWake"
+                    )?.apply {
+                        setReferenceCounted(false)
+                        acquire(1800L)
+                    }
+                }
+            }
+            val optionsBundle = runCatching {
+                val opts = ActivityOptions.makeBasic()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    opts.setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                }
+                opts.toBundle()
+            }.getOrNull()
+
+            val sentViaPendingIntent = runCatching {
+                val pi = PendingIntent.getActivity(
+                    context.applicationContext,
+                    requestCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    optionsBundle
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && optionsBundle != null) {
+                    pi.send(context.applicationContext, 0, null, null, null, null, optionsBundle)
+                } else {
+                    pi.send()
+                }
+                true
+            }.getOrDefault(false)
+
+            if (!sentViaPendingIntent) {
+                runCatching {
+                    if (optionsBundle != null) {
+                        context.startActivity(intent, optionsBundle)
+                    } else {
+                        context.startActivity(intent)
+                    }
+                }
+            }
         }
     }
 }

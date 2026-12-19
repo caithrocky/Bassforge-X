@@ -153,7 +153,7 @@ data class CustomBassParams(
 data class BassEngineState(
     val isEnabled: Boolean = true,
     val activeProfile: BassProfile = BassProfile.DEEP_BASS,
-    val intensityPercent: Int = 75,
+    val intensityPercent: Int = 85,
     val centerHz: Float = BassFrequencyBand.DEEP_BASS.centerHz,
     val customParams: CustomBassParams = CustomBassParams(),
     val smartBassAdaptation: Boolean = true,
@@ -161,6 +161,6 @@ data class BassEngineState(
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
     val groundShakerMode: Boolean = false,
-    val safeHighPassHz: Float = 34f,
+    val safeHighPassHz: Float = 26f,
     val dynamicBassScale: Float = 1.0f
 )

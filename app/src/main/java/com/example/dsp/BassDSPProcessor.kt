@@ -258,15 +258,15 @@ class BassDSPProcessor(
         val bassRichness = ((trackedBassLoad - 0.35) / 0.45).coerceIn(0.0, 1.0)
         val vocalBoost = if (state.smartVocalClarity) {
             if (bassRichness > 0.35) {
-                (profile.vocalClarityBoostDb * 0.45 * bassRichness * (0.6 + 0.4 * intensity)).coerceIn(0.0, 0.5) +
-                    if (state.nightMode) 0.5 else 0.0
+                (profile.vocalClarityBoostDb * 2.4 * bassRichness * (0.65 + 0.35 * intensity)).coerceIn(0.6, 3.2) +
+                    if (state.nightMode) 0.8 else 0.0
             } else {
                 -1.3 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0) + if (state.nightMode) 0.4 else 0.0
             }
         } else {
             -1.6 * (1.0 - bassRichness * 0.7).coerceIn(0.2, 1.0)
         }
-        val effectiveMudCut = baseMudCut * intensity
+        val effectiveMudCut = baseMudCut * intensity * (if (state.smartVocalClarity) 1.15 else 1.0)
 
         return EffectiveDspParams(
             hpfHz = effectiveHpf.toDouble(),

@@ -427,9 +427,85 @@ class BassDspPipelineTest {
         assertTrue("Ground Shaker sub lift (${gsBands[0].gainDb} dB) must exceed Deep Bass", gsBands[0].gainDb > deepBands[0].gainDb)
         assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be deep yet <= 13.5 dB", gsFallbackSub in 10.5f..13.5f)
         assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.0 dB", gsFallbackVocal < -1.0f)
-        assertEquals(720.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
-        assertEquals(800.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
-        assertEquals(740.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
+        assertEquals(860.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
+        assertEquals(960.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
+        assertEquals(880.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
+
+        val presenceLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
+            bandMinHz = 1800f,
+            bandMaxHz = 7000f,
+            boost01 = 1.0f,
+            vocalClarityEnabled = true
+        )
+        val mudTrim = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
+            bandMinHz = 280f,
+            bandMaxHz = 420f,
+            boost01 = 1.0f,
+            vocalClarityEnabled = true
+        )
+        assertTrue("3600 Hz vocal band ($presenceLift dB) must lift cleanly >= +2.5 dB", presenceLift >= 2.5f)
+        assertTrue("340 Hz mud band ($mudTrim dB) must trim cleanly <= -0.8 dB", mudTrim <= -0.8f)
+        assertEquals(-0.8f, com.example.audio.BassEngine.DEFAULT_LIMITER_THRESHOLD_DB, 0.01f)
+    }
+
+    @Test
+    fun `vocal clarity boosts 3kHz vocals over active bass without spiking in solo sections`() {
+        val protection = SpeakerProtectionEngine().apply { configureSampleRate(48000) }
+        val bass = BassDSPProcessor(protection).apply {
+            configureSampleRate(48000)
+            setSafeHighPassHz(26f, maxSafeGainDb = 23.0f)
+            setProfile(BassProfile.DEEP_BASS)
+            setIntensityPercent(90)
+        }
+
+        val frames = 4096
+        var sampleIndex = 0L
+        var lastVocalClear = DoubleArray(frames)
+        // Drive rich sub-bass + vocal signal with vocal clarity ON
+        bass.setSmartVocalClarity(true)
+        repeat(6) {
+            lastVocalClear = DoubleArray(frames) { i ->
+                val t = (sampleIndex + i) / 48000.0
+                0.28 * sin(2.0 * PI * 55.0 * t) + 0.12 * sin(2.0 * PI * 3050.0 * t)
+            }
+            val right = lastVocalClear.copyOf()
+            bass.processStereoBuffer(lastVocalClear, right, frames)
+            sampleIndex += frames
+        }
+        val clearHighFreqEnergy = highFreqRms(lastVocalClear, frames, 48000.0)
+
+        // Compare against vocal clarity OFF under identical bass + vocal drive
+        bass.resetFilterStates()
+        bass.setSmartVocalClarity(false)
+        sampleIndex = 0L
+        var lastVocalMuted = DoubleArray(frames)
+        repeat(6) {
+            lastVocalMuted = DoubleArray(frames) { i ->
+                val t = (sampleIndex + i) / 48000.0
+                0.28 * sin(2.0 * PI * 55.0 * t) + 0.12 * sin(2.0 * PI * 3050.0 * t)
+            }
+            val right = lastVocalMuted.copyOf()
+            bass.processStereoBuffer(lastVocalMuted, right, frames)
+            sampleIndex += frames
+        }
+        val mutedHighFreqEnergy = highFreqRms(lastVocalMuted, frames, 48000.0)
+
+        assertTrue(
+            "Smart Vocal Clarity ON ($clearHighFreqEnergy) must project 3kHz vocals clearer than OFF ($mutedHighFreqEnergy) over heavy bass",
+            clearHighFreqEnergy > mutedHighFreqEnergy * 1.2
+        )
+    }
+
+    private fun highFreqRms(samples: DoubleArray, frames: Int, sampleRateHz: Double): Double {
+        val hp = com.example.dsp.BiquadFilter().apply {
+            configure(com.example.dsp.BiquadType.HIGH_PASS, 1600.0, sampleRateHz, 0.7071)
+        }
+        var sum = 0.0
+        for (i in 0 until frames) {
+            val y = hp.processLeft(samples[i])
+            if (i >= frames / 2) sum += y * y
+        }
+        return sqrt(sum / (frames - frames / 2))
     }
 
     @Test

@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val container = (applicationContext as? BassForgeApplication)?.container ?: return
         container.onAppOpened()
-        container.audioVisualizer.isUiForeground = true
+        container.markUiForeground(true)
         container.volumeEnhancementEngine.refreshSystemVolume()
         container.refreshExternalVisualizer()
         container.ensureForegroundServiceIfEnabled()
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val container = (applicationContext as? BassForgeApplication)?.container ?: return
-        container.audioVisualizer.isUiForeground = false
+        container.markUiForeground(false)
     }
 
     override fun onDestroy() {

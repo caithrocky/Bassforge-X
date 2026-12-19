@@ -405,4 +405,28 @@ class PhantomModeTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertTrue("Unlocking device must dismiss sleep Phantom Mode", activity.isFinishing)
     }
+
+    @Test
+    fun `PhantomGestureActivity sleep and inactivity intents carry proper lockscreen and touch extras`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        val sleepIntent = com.example.phantom.PhantomGestureActivity.createSleepIntent(
+            context = context,
+            fromSensorWake = true,
+            keepTouchBlack = true
+        )
+        assertTrue(sleepIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_SLEEP_TRIGGER, false))
+        assertTrue(sleepIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_SENSOR_WAKE, false))
+        assertTrue(sleepIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_KEEP_TOUCH_BLACK, false))
+        assertFalse(sleepIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_INACTIVITY, false))
+
+        val inactivityIntent = com.example.phantom.PhantomGestureActivity.createInactivityIntent(context)
+        assertTrue(inactivityIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_INACTIVITY, false))
+        assertFalse(inactivityIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_FROM_SLEEP_TRIGGER, false))
+        assertTrue(inactivityIntent.getBooleanExtra(com.example.phantom.PhantomGestureActivity.EXTRA_KEEP_TOUCH_BLACK, false))
+
+        // Verify BAL-safe PendingIntent launch path executes cleanly without throwing
+        com.example.phantom.PhantomGestureActivity.launchForSleep(context, fromSensorWake = false, keepTouchBlack = true)
+        com.example.phantom.PhantomGestureActivity.launchForInactivity(context)
+    }
 }

@@ -203,10 +203,10 @@ class AudioCompatibilityManager(
             bassState.activeProfile == BassProfile.CINEMA_BASS ||
             bassState.activeProfile == BassProfile.CLUB_BASS
         val normalLevel01 = (volumeState.volumeBoosterPercent.coerceIn(0, 100) / 100f)
-        val normalLevelLiftDb = normalLevel01 * 2.6f
+        val normalLevelLiftDb = normalLevel01 * 4.2f
         val boosterExtraDb = normalLevelLiftDb +
-            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 6.5f +
-            (volumeState.enhancedGainDb * 0.30f)
+            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * 7.5f +
+            (volumeState.enhancedGainDb * 0.35f)
 
         val userFreqs = eqState.bandMode.frequenciesHz
         val userGains = FloatArray(userFreqs.size) { idx ->
@@ -231,19 +231,20 @@ class AudioCompatibilityManager(
             isBluetoothOutput = isBluetoothOutput,
             groundShakerMode = bassState.groundShakerMode,
             compatibilityEqualizerMode = compatibilityEqualizerMode,
-            deepBassMode = isDeepProfile
+            deepBassMode = isDeepProfile,
+            vocalClarityEnabled = bassState.smartVocalClarity
         )
 
         refreshCapabilities()
 
         val appliedBassDb = when {
-            bassState.groundShakerMode -> (13.0f + 6.8f) * boost01
-            isDeepProfile -> (11.2f + 5.6f) * boost01
+            bassState.groundShakerMode -> (15.0f + 10.2f) * boost01
+            isDeepProfile -> (14.0f + 8.4f) * boost01
             else -> (9.0f + 4.5f) * boost01
         }
         val bassLoad = (boost01 * when {
-            bassState.groundShakerMode -> 0.88f
-            isDeepProfile -> 0.82f
+            bassState.groundShakerMode -> 0.92f
+            isDeepProfile -> 0.86f
             else -> 0.78f
         }).coerceIn(0.10f, 0.94f)
         return ExternalSyncTelemetry(

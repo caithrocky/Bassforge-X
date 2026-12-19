@@ -136,6 +136,8 @@ class BassForgeContainer(context: Context) {
     private var isInactivityPhantomActive: Boolean = false
     @Volatile
     private var suppressSleepTriggerUntilMs: Long = 0L
+    @Volatile
+    private var lastUiForegroundMs: Long = 0L
 
     fun onAppOpened() {
         isAppOpened = true
@@ -231,13 +233,15 @@ class BassForgeContainer(context: Context) {
         if (phantomSensorWakeMonitor == null) {
             phantomSensorWakeMonitor = PhantomSensorWakeMonitor(appContext) {
                 val systemMusic = runCatching { systemAudioManager?.isMusicActive == true }.getOrDefault(false)
+                val recentlyForeground = audioVisualizer.isUiForeground ||
+                    (SystemClock.elapsedRealtime() - lastUiForegroundMs) < 2500L
                 val canWake = PhantomCapabilityProbe.shouldArmSleepPhantom(
                     isAppOpened = isAppOpened,
                     sleepTriggerEnabled = phantomSleepTriggerCached,
                     bassEnabled = bassDspProcessor.state.value.isEnabled,
                     mediaSessionPlaying = mediaSessionManager.state.value.isPlaying,
                     systemMusicActive = systemMusic,
-                    inAppForeground = audioVisualizer.isUiForeground,
+                    inAppForeground = recentlyForeground,
                     inAppPhantomOpen = isPhantomInAppRoute
                 ) && phantomSensorWakeCached &&
                     (PhantomCapabilityProbe.isDeviceLocked(appContext) || PhantomCapabilityProbe.isDeviceAsleep(appContext))
@@ -274,13 +278,15 @@ class BassForgeContainer(context: Context) {
                     if (suppressedByPowerDismiss) return@PhantomScreenOffReceiver
 
                     val systemMusic = runCatching { systemAudioManager?.isMusicActive == true }.getOrDefault(false)
+                    val recentlyForeground = audioVisualizer.isUiForeground ||
+                        (SystemClock.elapsedRealtime() - lastUiForegroundMs) < 1200L
                     val shouldArm = PhantomCapabilityProbe.shouldArmSleepPhantom(
                         isAppOpened = isAppOpened,
                         sleepTriggerEnabled = phantomSleepTriggerCached,
                         bassEnabled = bassDspProcessor.state.value.isEnabled,
                         mediaSessionPlaying = mediaSessionManager.state.value.isPlaying,
                         systemMusicActive = systemMusic,
-                        inAppForeground = audioVisualizer.isUiForeground,
+                        inAppForeground = recentlyForeground,
                         inAppPhantomOpen = isPhantomInAppRoute
                     )
                     if (shouldArm) {
@@ -289,10 +295,10 @@ class BassForgeContainer(context: Context) {
                             phantomSensorWakeMonitor?.start()
                         }
                         val canLaunchWindow = PhantomCapabilityProbe.canDrawOverlays(appContext) ||
-                            audioVisualizer.isUiForeground ||
+                            recentlyForeground ||
                             isPhantomInAppRoute
-                        if (canLaunchWindow) {
-                            scheduleSleepPhantomLaunch(keepTouchBlack = phantomKeepTouchAwakeCached)
+                        if (canLaunchWindow && phantomKeepTouchAwakeCached) {
+                            scheduleSleepPhantomLaunch(keepTouchBlack = true)
                         }
                     }
                 },
@@ -400,6 +406,11 @@ class BassForgeContainer(context: Context) {
             updatePhantomInactivityMonitoring()
             audioVisualizer.startExternalSessionVisualizer(settings.externalVisualizerEnabled)
         }
+    }
+
+    fun markUiForeground(foreground: Boolean) {
+        audioVisualizer.isUiForeground = foreground
+        lastUiForegroundMs = SystemClock.elapsedRealtime()
     }
 
     fun notifyUserActivity() {
