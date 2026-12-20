@@ -673,6 +673,8 @@ class BassForgeContainer(context: Context) {
     }
 
     fun applyProfileToEngines(profile: SpeakerProfile) {
+        val isBtSpeakerProfile = profile.deviceType == com.example.domain.model.OutputDeviceType.BLUETOOTH_SPEAKER
+        bassDspProcessor.setBluetoothSpeakerMode(isBtSpeakerProfile)
         speakerProtectionEngine.updateConfig(profile.protectionConfig)
         bassDspProcessor.applyProfileConfig(
             enabled = profile.bassEnabled,
@@ -705,13 +707,19 @@ class BassForgeContainer(context: Context) {
     }
 
     fun syncExternalEffectsIfNeeded() {
+        val activeRoute = audioRoutingManager.activeDevice.value
+        val isBtOutput = activeRoute.isBluetooth || bluetoothManager.state.value.isA2dpConnected
+        val isBtSpeaker = activeRoute.deviceType == com.example.domain.model.OutputDeviceType.BLUETOOTH_SPEAKER ||
+            (isBtOutput && activeRoute.deviceType != com.example.domain.model.OutputDeviceType.BLUETOOTH_HEADPHONES)
+        bassDspProcessor.setBluetoothSpeakerMode(isBtSpeaker)
         lastSyncTelemetry = audioCompatibilityManager.syncExternalEffects(
             bassState = bassDspProcessor.state.value,
             eqState = equalizerProcessor.state.value,
             volumeState = volumeEnhancementEngine.state.value,
             protectionConfig = speakerProtectionEngine.config.value,
-            isBluetoothOutput = audioRoutingManager.activeDevice.value.isBluetooth,
-            compatibilityEqualizerMode = compatibilitySafeModeCached
+            isBluetoothOutput = isBtOutput,
+            compatibilityEqualizerMode = compatibilitySafeModeCached,
+            isBluetoothSpeaker = isBtSpeaker
         )
         lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
         pushProtectionTelemetry()

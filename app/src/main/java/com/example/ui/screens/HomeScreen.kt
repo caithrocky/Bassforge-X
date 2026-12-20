@@ -330,6 +330,8 @@ fun HomeScreen(
                                         )
                                         Text(
                                             text = when {
+                                                isBtConnected && activeDevice.deviceType == OutputDeviceType.BLUETOOTH_SPEAKER ->
+                                                    "Connected • BT Speaker Tuned (Deep Bass + Clarity)"
                                                 isBtConnected -> "Connected • Bluetooth Profile Loaded"
                                                 isBtConnectingOrReady -> "Bluetooth Ready • Not Connected"
                                                 else -> "Local Output • HPF ${bassState.safeHighPassHz.toInt()} Hz"
