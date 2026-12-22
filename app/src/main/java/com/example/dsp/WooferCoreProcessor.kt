@@ -151,8 +151,8 @@ class WooferCoreProcessor {
             else -> 42.0
         }
         val portGain = when {
-            bt && gs -> 12.8 * b
-            bt -> 11.8 * b
+            bt && gs -> 13.6 * b
+            bt -> 12.6 * b
             gs -> 9.0 * b
             else -> 6.8 * b
         }
@@ -163,25 +163,25 @@ class WooferCoreProcessor {
             else -> 82.0
         }
         val kickGain = when {
-            bt && gs -> 8.0 * b
-            bt -> 7.5 * b
+            bt && gs -> 8.4 * b
+            bt -> 7.8 * b
             else -> 4.6 * b
         }
 
         // Dynamic crossover pocket deepens as sub energy threatens midrange clarity
-        val baseNotch = if (bt) -4.0 else -2.4
-        val dynamicNotch = -2.6 * m * (0.45 + 0.55 * p)
-        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-7.0, 0.0)
+        val baseNotch = if (bt) -4.5 else -2.4
+        val dynamicNotch = -2.8 * m * (0.45 + 0.55 * p)
+        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-7.6, 0.0)
 
-        // Far-field midrange body & vocal throw: slightly clearer voice articulation over heavier WooferCore bass
+        // Slightly tucked mid body lets overpowering bass dominate while vocals remain clear and audible
         val throwGate = if (bt) 1.0 else m
-        val midBase = if (bt) 2.6 else 0.0
+        val midBase = if (bt) 2.1 else 0.0
         val midDynamic = (2.8 * p + 1.4 * m * p) * throwGate
-        val midGain = ((midBase + midDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 6.8)
+        val midGain = ((midBase + midDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 6.4)
 
-        val vocalBase = if (bt) 3.2 else 0.0
+        val vocalBase = if (bt) 3.4 else 0.0
         val vocalDynamic = (3.6 * p + 1.9 * m * p) * throwGate
-        val vocalGain = ((vocalBase + vocalDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 8.6)
+        val vocalGain = ((vocalBase + vocalDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 8.8)
 
         // Air sheen gives crisp hi-hat and acoustic detail at listening distance
         val airBase = if (bt) 2.6 else 0.0
@@ -189,7 +189,7 @@ class WooferCoreProcessor {
         val airGain = ((airBase + airDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 5.4)
 
         // Lush warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 175 Hz
-        val harmonicBlend = ((if (bt) 0.68 else 0.44) * b * (if (gs) 1.24 else 1.0)).coerceIn(0.0, 0.80)
+        val harmonicBlend = ((if (bt) 0.70 else 0.44) * b * (if (gs) 1.24 else 1.0)).coerceIn(0.0, 0.82)
 
         return WooferCurveSpec(
             portFreqHz = portFreq,

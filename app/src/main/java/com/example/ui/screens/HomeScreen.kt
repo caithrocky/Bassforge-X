@@ -244,19 +244,40 @@ fun HomeScreen(
                                 .align(Alignment.BottomStart)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "BASSFORGE X",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "REFERENCE ACOUSTIC CONSOLE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MetallicSilver
-                                )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ObsidianBlack,
+                                    border = BorderStroke(1.dp, SilverBorder.copy(alpha = 0.45f)),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.bassforge_logo_mark),
+                                        contentDescription = "BASSFORGE X official logo",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "BASSFORGE X",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "REFERENCE ACOUSTIC CONSOLE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MetallicSilver
+                                    )
+                                }
                             }
                             Surface(
                                 onClick = onNavigateToSettings,

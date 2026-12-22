@@ -264,8 +264,8 @@ class BassDSPProcessor(
         val rawHarmonic = if (profile == BassProfile.CUSTOM_BASS) custom.harmonicDrive else profile.subHarmonicDrive
         val baseMudCut = when {
             profile == BassProfile.CUSTOM_BASS -> custom.mudCutDb
-            btSpk && gs -> -4.0f
-            btSpk && isDeep -> -3.4f
+            btSpk && gs -> -4.6f
+            btSpk && isDeep -> -3.8f
             btSpk -> -2.8f
             gs -> -2.8f
             isDeep -> -2.2f
@@ -287,23 +287,23 @@ class BassDSPProcessor(
         val cinemaShelfExtra = if (state.cinemaMode) 3.5 else 0.0
         val wc = state.wooferCoreEnabled
         val groundShakerExtra = when {
-            wc && btSpk && gs -> 14.0
-            wc && btSpk -> 12.2
-            gs && btSpk -> 11.5
+            wc && btSpk && gs -> 15.2
+            wc && btSpk -> 13.4
+            gs && btSpk -> 12.5
             gs -> 8.8
             else -> 0.0
         }
-        val deepBassExtra = if (!gs && !wc && isDeep && btSpk) 3.5 else 0.0
+        val deepBassExtra = if (!gs && !wc && isDeep && btSpk) 4.2 else 0.0
         val boosterExtraBassDb = ((volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * (if (btSpk) 10.5 else 7.2)
         val protScale = protectionEngine.getDynamicBassScale()
         val adaptScale = if (state.smartBassAdaptation) adaptiveScale else 1.0
 
         val combinedScale = intensity * nightScale * protScale * adaptScale
         val maxGainCap = when {
-            btSpk && wc && gs -> 40.0
-            btSpk && wc -> 38.5
-            btSpk && gs -> 38.0
-            btSpk && isDeep -> 35.5
+            btSpk && wc && gs -> 41.5
+            btSpk && wc -> 40.0
+            btSpk && gs -> 39.5
+            btSpk && isDeep -> 36.8
             btSpk -> 33.0
             gs -> 31.5
             else -> (deviceMaxSafeBassGainDb + 6.0f).coerceAtMost(27.0f).toDouble()

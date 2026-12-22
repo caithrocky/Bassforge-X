@@ -292,9 +292,9 @@ class AudioCompatibilityManager(
         }
 
         val appliedBassDb = when {
-            isBluetoothSpeaker && bassState.wooferCoreEnabled && bassState.groundShakerMode -> (29.0f + 19.5f) * boost01
-            isBluetoothSpeaker && bassState.wooferCoreEnabled && isDeepProfile -> (27.5f + 18.8f) * boost01
-            isBluetoothSpeaker && bassState.wooferCoreEnabled -> (24.0f + 18.0f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && bassState.groundShakerMode -> (30.5f + 19.5f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && isDeepProfile -> (28.8f + 18.8f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled -> (25.5f + 18.0f) * boost01
             isBluetoothSpeaker && bassState.groundShakerMode -> (22.5f + 15.8f) * boost01
             isBluetoothSpeaker && isDeepProfile -> (20.5f + 13.8f) * boost01
             isBluetoothSpeaker -> (15.0f + 9.3f) * boost01

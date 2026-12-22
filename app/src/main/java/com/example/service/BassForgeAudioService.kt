@@ -197,7 +197,7 @@ class BassForgeAudioService : Service() {
         val buttonLabel = if (bassEnabled) "OFF" else "ON"
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setSmallIcon(com.example.R.drawable.ic_stat_bassforge)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openAppIntent)

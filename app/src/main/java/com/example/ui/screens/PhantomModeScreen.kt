@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -66,11 +67,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +83,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.domain.model.BassEngineState
 import com.example.domain.model.ExternalMediaSessionState
 import com.example.phantom.PhantomCapabilityProbe
@@ -518,16 +522,17 @@ private fun PhantomWakeGlance(
             .padding(horizontal = 16.dp)
             .testTag("phantom_wake_panel")
     ) {
-        // Tiny dim status dot
+        // Subtle official logo mark + status label
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(if (bassState.isEnabled) ElectricBlue.copy(alpha = 0.85f) else TextMuted.copy(alpha = 0.5f))
+            Image(
+                painter = painterResource(id = R.drawable.bassforge_logo_mark),
+                contentDescription = "BASSFORGE X official logo",
+                contentScale = ContentScale.Fit,
+                alpha = if (bassState.isEnabled) 0.90f else 0.45f,
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = if (bassState.isEnabled) "BASSFORGE X • ON" else "BASSFORGE X • STANDBY",
