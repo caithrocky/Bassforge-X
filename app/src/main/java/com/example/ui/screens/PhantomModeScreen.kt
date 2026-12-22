@@ -525,14 +525,14 @@ private fun PhantomWakeGlance(
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
-                    .background(if (bassState.isEnabled) CyanAccent.copy(alpha = 0.78f) else TextMuted.copy(alpha = 0.5f))
+                    .background(if (bassState.isEnabled) ElectricBlue.copy(alpha = 0.85f) else TextMuted.copy(alpha = 0.5f))
             )
             Text(
                 text = if (bassState.isEnabled) "BASSFORGE X • ON" else "BASSFORGE X • STANDBY",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
-                color = CyanAccent.copy(alpha = 0.65f)
+                color = CyanAccent.copy(alpha = 0.72f)
             )
         }
 
@@ -541,7 +541,7 @@ private fun PhantomWakeGlance(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            color = TextPrimary.copy(alpha = 0.80f),
+            color = TextPrimary.copy(alpha = 0.82f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -550,7 +550,7 @@ private fun PhantomWakeGlance(
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary.copy(alpha = 0.58f),
+            color = TextSecondary.copy(alpha = 0.60f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -559,20 +559,20 @@ private fun PhantomWakeGlance(
         Spacer(Modifier.height(22.dp))
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onPrev,
                 modifier = Modifier
                     .size(52.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, CyanAccent.copy(alpha = 0.22f), CircleShape)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(1.dp, CyanAccent.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous track",
-                    tint = MetallicSilver.copy(alpha = 0.78f),
+                    tint = MetallicSilver.copy(alpha = 0.80f),
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -580,16 +580,16 @@ private fun PhantomWakeGlance(
             IconButton(
                 onClick = { if (isPlaying) onPause() else onPlay() },
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(ElectricBlue.copy(alpha = 0.14f))
-                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), CircleShape)
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(ElectricBlue.copy(alpha = 0.16f))
+                    .border(1.dp, ElectricBlue.copy(alpha = 0.62f), RoundedCornerShape(6.dp))
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Resume",
-                    tint = CyanAccent.copy(alpha = 0.88f),
-                    modifier = Modifier.size(32.dp)
+                    tint = CyanAccent.copy(alpha = 0.92f),
+                    modifier = Modifier.size(30.dp)
                 )
             }
 
@@ -597,13 +597,13 @@ private fun PhantomWakeGlance(
                 onClick = onNext,
                 modifier = Modifier
                     .size(52.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, CyanAccent.copy(alpha = 0.22f), CircleShape)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(1.dp, CyanAccent.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next track",
-                    tint = MetallicSilver.copy(alpha = 0.78f),
+                    tint = MetallicSilver.copy(alpha = 0.80f),
                     modifier = Modifier.size(26.dp)
                 )
             }

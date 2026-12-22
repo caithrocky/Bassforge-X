@@ -680,6 +680,92 @@ class BassDspPipelineTest {
         assertTrue("BT Ground Shaker 38Hz (${gsGainAt38Hz} dB) must hit heavier than Deep 40Hz (${deepGainAt44Hz} dB)", gsGainAt38Hz > deepGainAt44Hz)
     }
 
+    @Test
+    fun wooferCoreThreeWayAcousticEngineDeliversWooferMidAndFarFieldVocals() {
+        val woofer = com.example.dsp.WooferCoreProcessor().apply {
+            configureSampleRate(48000)
+            enabled = true
+            bluetoothSpeakerMode = true
+            groundShakerMode = false
+            projectionPercent = 90
+            bassIntensity01 = 1.0
+        }
+        val spec = woofer.computeCurveSpec()
+        assertTrue("Ported woofer sub freq (${spec.portFreqHz} Hz) sits deep 38..50 Hz", spec.portFreqHz in 38.0..50.0)
+        assertTrue("Ported woofer gain (${spec.portGainDb} dB) is strong >= 5.0 dB", spec.portGainDb >= 5.0)
+        assertTrue("Chest kick gain (${spec.chestKickGainDb} dB) is audible >= 3.5 dB", spec.chestKickGainDb >= 3.5)
+        assertTrue("Crossover notch (${spec.crossoverNotchDb} dB) carves 275 Hz cleanly <= -3.5 dB", spec.crossoverNotchHz == 275.0 && spec.crossoverNotchDb <= -3.5)
+        assertTrue("Mid body (${spec.midBodyGainDb} dB) lifts instruments & vocal tone >= 4.0 dB", spec.midBodyGainDb >= 4.0)
+        assertTrue("Far-field vocal throw (${spec.vocalThrowGainDb} dB) projects strongly >= 5.5 dB", spec.vocalThrowGainDb >= 5.5)
+        assertTrue("Open-air sheen (${spec.airSheenGainDb} dB) stays crisp >= 3.5 dB", spec.airSheenGainDb >= 3.5)
+
+        // Heavy sub-only continuous blocks raise dynamic anti-masking pressure while staying bounded
+        val frames = 2048
+        var subL = DoubleArray(frames)
+        var subR = DoubleArray(frames)
+        var phase = 0L
+        repeat(8) {
+            subL = DoubleArray(frames) { i -> 0.55 * sin(2.0 * PI * 45.0 * (phase + i) / 48000.0) }
+            subR = subL.copyOf()
+            woofer.processStereoBuffer(subL, subR, frames)
+            phase += frames
+        }
+        val subPressure = woofer.currentMaskingPressure()
+        assertTrue("Heavy 45 Hz sub input must raise dynamic masking pressure ($subPressure > 0.5)", subPressure > 0.5)
+        assertTrue("Processed woofer output must stay finite & bounded", subL.all { it.isFinite() && kotlin.math.abs(it) < 6.0 })
+
+        // Harmonics check: pure 42 Hz input creates measurable 84/126 Hz woofer overtones
+        woofer.resetState()
+        var pureSubL = DoubleArray(frames)
+        var pureSubR = DoubleArray(frames)
+        phase = 0L
+        repeat(4) {
+            pureSubL = DoubleArray(frames) { i -> 0.4 * sin(2.0 * PI * 42.0 * (phase + i) / 48000.0) }
+            pureSubR = pureSubL.copyOf()
+            woofer.processStereoBuffer(pureSubL, pureSubR, frames)
+            phase += frames
+        }
+        val h2Proj = (frames / 2 until frames).sumOf { i -> pureSubL[i] * sin(2.0 * PI * 84.0 * i / 48000.0) } / (frames / 2)
+        val h2Cos = (frames / 2 until frames).sumOf { i -> pureSubL[i] * kotlin.math.cos(2.0 * PI * 84.0 * i / 48000.0) } / (frames / 2)
+        val h2Mag = sqrt(h2Proj * h2Proj + h2Cos * h2Cos)
+        assertTrue("Virtual ported enclosure must synthesize audible 2nd harmonic at 84 Hz (mag=$h2Mag)", h2Mag > 0.002)
+
+        // Verify DynamicsProcessing 4-band MBC specs have strictly ascending cutoffs and positive mid/vocal throw
+        val mbc = com.example.audio.BassEngine.computeWooferMbcBands(
+            boost01 = 1.0f,
+            projectionPercent = 90,
+            groundShakerMode = true,
+            isBluetoothOutput = true
+        )
+        assertEquals("MBC must expose exactly 4 bands", 4, mbc.size)
+        for (i in 1 until mbc.size) {
+            assertTrue("MBC cutoffs must strictly ascend", mbc[i].cutoffHz > mbc[i - 1].cutoffHz)
+        }
+        assertTrue("MBC Band 0 sub sustain >= +5 dB", mbc[0].postGainDb >= 5.0f)
+        assertTrue("MBC Band 1 crossover pocket negative", mbc[1].postGainDb < -1.5f)
+        assertTrue("MBC Band 2 mid body >= +4 dB", mbc[2].postGainDb >= 4.0f)
+        assertTrue("MBC Band 3 vocal throw >= +4.8 dB", mbc[3].postGainDb >= 4.8f)
+
+        // Verify BassEngine WooferCore Pre-EQ & 5-band Equalizer vocal/mid lifts beat standard mode
+        val wooferPre = com.example.audio.BassEngine.computePreEqBands(
+            boost01 = 1.0f,
+            centerHz = 40f,
+            groundShakerMode = true,
+            deepBassMode = true,
+            isBluetoothOutput = true,
+            wooferCoreEnabled = true
+        )
+        assertTrue("WooferCore GS Pre-EQ sub sits ultra-deep 28..36 Hz", wooferPre[0].cutoffHz in 28f..36f)
+        assertTrue("WooferCore GS Pre-EQ sub >= 22 dB", wooferPre[0].gainDb >= 22.0f)
+        assertTrue("WooferCore GS Pre-EQ 275 Hz crossover cut <= -5 dB", wooferPre[2].cutoffHz == 275f && wooferPre[2].gainDb <= -5.0f)
+
+        val stdMidLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(460f, 1800f, 1.0f, true, isBluetoothOutput = true, wooferCoreEnabled = false)
+        val wooferMidLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(460f, 1800f, 1.0f, true, isBluetoothOutput = true, wooferCoreEnabled = true, wooferProjectionPercent = 90)
+        val wooferVocalLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(1800f, 7000f, 1.0f, true, isBluetoothOutput = true, wooferCoreEnabled = true, wooferProjectionPercent = 90)
+        assertTrue("WooferCore mid body ($wooferMidLift dB) must exceed standard ($stdMidLift dB)", wooferMidLift > stdMidLift + 1.5f)
+        assertTrue("WooferCore vocal throw ($wooferVocalLift dB) must project >= +6.0 dB", wooferVocalLift >= 6.0f)
+    }
+
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {
         return DoubleArray(frames) { i -> amp * sin(2.0 * PI * 60.0 * i / 48000.0) }
     }

@@ -9,8 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,21 +57,23 @@ import com.example.domain.model.AudioDeviceSnapshot
 import com.example.domain.model.OutputDeviceType
 import com.example.domain.model.SpeakerProfile
 import com.example.ui.components.BassForgePanel
-import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
+import com.example.ui.components.StudioOpenSection
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.ConsoleRecess
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElevatedPanel
+import com.example.ui.theme.MetallicSilver
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SignalGreen
+import com.example.ui.theme.SilverBorder
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DevicesScreen(
     bluetoothState: BluetoothConnectionState,
@@ -95,12 +95,12 @@ fun DevicesScreen(
 
     val btStatusColor = when {
         bluetoothState.isA2dpConnected -> SignalGreen
-        bluetoothState.isBluetoothEnabled -> ElectricBlueBright
+        bluetoothState.isBluetoothEnabled -> CyanGlow
         else -> TextMuted
     }
     val btStatusText = when {
         bluetoothState.isA2dpConnected -> "A2DP CONNECTED"
-        bluetoothState.isBluetoothEnabled -> "READY • NOT CONNECTED"
+        bluetoothState.isBluetoothEnabled -> "READY"
         else -> "BLUETOOTH OFF"
     }
     val btStatusIcon = when {
@@ -113,27 +113,35 @@ fun DevicesScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Live Bluetooth & Routing Monitor
+        // 1. Open Routing Header & Automation Toggles
         item {
-            BassForgePanel(highlighted = bluetoothState.isA2dpConnected) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
                         Text(
                             text = "BLUETOOTH & AUDIO ROUTING",
                             style = MaterialTheme.typography.headlineSmall,
                             color = TextPrimary
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         ConsoleStatusPill(text = btStatusText, color = btStatusColor)
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = bluetoothState.lastEventMessage,
                             style = MaterialTheme.typography.bodySmall,
@@ -143,131 +151,144 @@ fun DevicesScreen(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(ConsoleRecess)
-                            .border(1.dp, btStatusColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                            .border(1.dp, btStatusColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = btStatusIcon,
                             contentDescription = btStatusText,
                             tint = btStatusColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.5f))
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
 
                 SettingToggleRow(
-                    title = "Automatic Speaker Profile Restoration",
-                    subtitle = "Automatically restore saved bass, EQ, and limiter settings on connect",
+                    title = "Auto-Restore Speaker Profile",
+                    subtitle = "Load saved bass, EQ, and limiter settings on connect",
                     checked = autoRestoreProfile,
                     onCheckedChange = onAutoRestoreChange
                 )
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow(
-                    title = "Manual Override Switch",
-                    subtitle = "Prevent Bluetooth connection events from auto-toggling Bass Engine",
+                    title = "Manual Override",
+                    subtitle = "Keep current Bass Engine state on Bluetooth events",
                     checked = manualOverride,
                     onCheckedChange = onManualOverrideChange
                 )
             }
         }
 
-        // 2. Connected Audio Output Hardware
+        // 2. Detected Output Hardware
         item {
-            Box(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)) {
-                ConsoleSectionHeader(
-                    title = "DETECTED OUTPUT DEVICES (${connectedDevices.size})",
-                    icon = Icons.Rounded.Speaker,
-                    iconTint = ElectricBlue
-                )
-            }
-        }
-
-        items(connectedDevices, key = { "device_${it.deviceKey}" }) { dev ->
-            val isRoute = dev.deviceKey == activeDevice.deviceKey
-            val borderColor by animateColorAsState(
-                targetValue = if (isRoute) ElectricBlue else CardBorder,
-                animationSpec = tween(durationMillis = 180),
-                label = "deviceBorder_${dev.deviceKey}"
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (isRoute) ElectricBlue.copy(alpha = 0.14f) else ConsoleRecess,
-                border = BorderStroke(if (isRoute) 1.5.dp else 1.dp, borderColor),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 760.dp)
-                    .defaultMinSize(minHeight = 64.dp)
-                    .clickable { onSelectDevice(dev) }
+            StudioOpenSection(
+                title = "OUTPUT HARDWARE (${connectedDevices.size})",
+                accentColor = ElectricBlue
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ElevatedPanel)
-                            .border(1.dp, if (isRoute) ElectricBlue.copy(alpha = 0.6f) else CardBorder, RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = when (dev.deviceType) {
-                                OutputDeviceType.BLUETOOTH_SPEAKER -> Icons.Rounded.Speaker
-                                OutputDeviceType.BLUETOOTH_HEADPHONES,
-                                OutputDeviceType.WIRED_HEADPHONES -> Icons.Rounded.Headphones
-                                OutputDeviceType.USB_AUDIO -> Icons.Rounded.Usb
-                                else -> Icons.Rounded.Speaker
-                            },
-                            contentDescription = dev.deviceType.displayName,
-                            tint = if (isRoute) CyanAccent else TextSecondary,
-                            modifier = Modifier.size(20.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    connectedDevices.forEach { dev ->
+                        val isRoute = dev.deviceKey == activeDevice.deviceKey
+                        val borderColor by animateColorAsState(
+                            targetValue = if (isRoute) ElectricBlue else CardBorder,
+                            animationSpec = tween(durationMillis = 150),
+                            label = "deviceBorder_${dev.deviceKey}"
                         )
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = if (isRoute) ElevatedPanel else ConsoleRecess,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 62.dp)
+                                .clickable { onSelectDevice(dev) }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(62.dp)
+                                        .background(if (isRoute) ElectricBlue else CardBorder.copy(alpha = 0f))
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = when (dev.deviceType) {
+                                            OutputDeviceType.BLUETOOTH_SPEAKER -> Icons.Rounded.Speaker
+                                            OutputDeviceType.BLUETOOTH_HEADPHONES,
+                                            OutputDeviceType.WIRED_HEADPHONES -> Icons.Rounded.Headphones
+                                            OutputDeviceType.USB_AUDIO -> Icons.Rounded.Usb
+                                            else -> Icons.Rounded.Speaker
+                                        },
+                                        contentDescription = dev.deviceType.displayName,
+                                        tint = if (isRoute) ElectricBlue else TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = dev.deviceName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "${dev.deviceType.displayName} • HPF ${dev.deviceType.recommendedHighPassHz.toInt()} Hz",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextMuted
+                                        )
+                                    }
+                                    ConsoleStatusPill(
+                                        text = if (isRoute) "ACTIVE" else "SELECT",
+                                        color = if (isRoute) SignalGreen else TextMuted
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = dev.deviceName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "${dev.deviceType.displayName} • Safe HPF ${dev.deviceType.recommendedHighPassHz.toInt()} Hz",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
-                        )
-                    }
-                    ConsoleStatusPill(
-                        text = if (isRoute) "ACTIVE" else "SELECT",
-                        color = if (isRoute) SignalGreen else TextSecondary
-                    )
                 }
             }
         }
 
         // 3. Saved Speaker Profiles
         item {
-            Spacer(Modifier.height(4.dp))
-            Box(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)) {
-                ConsoleSectionHeader(
-                    title = "SAVED SPEAKER PROFILES (${savedProfiles.size})",
-                    icon = Icons.Rounded.Headphones,
-                    iconTint = CyanAccent
-                )
+            StudioOpenSection(
+                title = "SAVED PROFILES (${savedProfiles.size})",
+                accentColor = MetallicSilver
+            ) {
+                if (savedProfiles.isEmpty()) {
+                    Text(
+                        text = "Connect a speaker or headset to save its dedicated tuning profile.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                }
             }
         }
 
         items(savedProfiles, key = { "profile_${it.deviceKey}" }) { profile ->
             val isSelected = profile.deviceKey == activeProfile.deviceKey
-            BassForgePanel(highlighted = isSelected) {
+            BassForgePanel(
+                highlighted = isSelected,
+                accentBorderColor = if (isSelected) SignalGreen else null
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,14 +299,19 @@ fun DevicesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
                             Text(
                                 text = profile.deviceName,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (isSelected) CyanAccent else TextPrimary,
+                                color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "${profile.deviceType.displayName} • ${profile.bassProfile.displayName} (${profile.bassIntensityPercent}%)",
                                 style = MaterialTheme.typography.bodySmall,
@@ -293,67 +319,77 @@ fun DevicesScreen(
                             )
                         }
                         if (isSelected) {
-                            ConsoleStatusPill(text = "ACTIVE PROFILE", color = SignalGreen)
+                            ConsoleStatusPill(text = "LOADED", color = SignalGreen)
                         }
                     }
 
                     Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                    Spacer(Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FlowRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ConsoleStatusPill(
-                                text = "+${String.format("%.1f", profile.enhancedGainDb)} dB",
-                                color = CyanAccent
-                            )
-                            ConsoleStatusPill(
-                                text = "EQ ${if (profile.eqEnabled) profile.eqPreset.displayName else "OFF"}",
-                                color = if (profile.eqEnabled) ElectricBlueBright else TextMuted
-                            )
-                            ConsoleStatusPill(
-                                text = "HPF ${profile.safeHighPassHz.toInt()}Hz",
-                                color = TextSecondary
-                            )
-                        }
+                        // Clean single-line tabular telemetry summary instead of nested pill soup
+                        Text(
+                            text = "+${String.format("%.1f", profile.enhancedGainDb)} dB  ·  EQ ${if (profile.eqEnabled) profile.eqPreset.displayName else "OFF"}  ·  HPF ${profile.safeHighPassHz.toInt()} Hz",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) CyanAccent else TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(
                                 onClick = { renamingProfile = profile },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .background(ConsoleRecess)
-                                    .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+                                    .border(1.dp, CardBorder, RoundedCornerShape(4.dp))
                             ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Rename profile", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Rename profile",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             IconButton(
                                 onClick = { onResetProfile(profile.deviceKey) },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .background(ConsoleRecess)
-                                    .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+                                    .border(1.dp, CardBorder, RoundedCornerShape(4.dp))
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Reset profile to recommended", tint = ElectricBlue, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Reset profile to recommended",
+                                    tint = ElectricBlueBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             if (!isSelected) {
                                 IconButton(
                                     onClick = { onDeleteProfile(profile.deviceKey) },
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(4.dp))
                                         .background(ConsoleRecess)
-                                        .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+                                        .border(1.dp, CardBorder, RoundedCornerShape(4.dp))
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete profile", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Delete profile",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -361,12 +397,15 @@ fun DevicesScreen(
                 }
             }
         }
+
+        item { Spacer(Modifier.height(8.dp)) }
     }
 
     renamingProfile?.let { target ->
         var text by remember(target.deviceKey) { mutableStateOf(target.deviceName) }
         AlertDialog(
             onDismissRequest = { renamingProfile = null },
+            shape = RoundedCornerShape(8.dp),
             containerColor = ElevatedPanel,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
@@ -377,17 +416,24 @@ fun DevicesScreen(
                     onValueChange = { text = it },
                     label = { Text("Speaker Name") },
                     singleLine = true,
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onRenameProfile(target.deviceKey, text)
-                    renamingProfile = null
-                }) { Text("Save", color = CyanAccent) }
+                TextButton(
+                    onClick = {
+                        onRenameProfile(target.deviceKey, text)
+                        renamingProfile = null
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("SAVE", color = ElectricBlue) }
             },
             dismissButton = {
-                TextButton(onClick = { renamingProfile = null }) { Text("Cancel", color = TextSecondary) }
+                TextButton(
+                    onClick = { renamingProfile = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) { Text("CANCEL", color = SilverBorder) }
             }
         )
     }

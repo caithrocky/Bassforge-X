@@ -41,6 +41,9 @@ class BassDSPProcessor(
     private val harmonicHp = BiquadFilter()
     private val harmonicLp = BiquadFilter()
 
+    // Proprietary 3-Way Woofer + Mid + Far-Field Vocal Matrix
+    val wooferCore = WooferCoreProcessor()
+
     private var sampleRateHz = 48000
     private var smoothedIntensity = 0.75
     private var smoothedHarmonicDrive = 0.68
@@ -66,6 +69,7 @@ class BassDSPProcessor(
 
     fun configureSampleRate(rateHz: Int) {
         sampleRateHz = max(8000, rateHz)
+        wooferCore.configureSampleRate(sampleRateHz)
         dirtyCoefficients = true
     }
 
@@ -116,6 +120,7 @@ class BassDSPProcessor(
     }
 
     fun setBluetoothSpeakerMode(enabled: Boolean) {
+        wooferCore.bluetoothSpeakerMode = enabled
         if (bluetoothSpeakerMode != enabled) {
             bluetoothSpeakerMode = enabled
             dirtyCoefficients = true
@@ -144,6 +149,20 @@ class BassDSPProcessor(
 
     fun setGroundShakerMode(enabled: Boolean) {
         _state.value = _state.value.copy(groundShakerMode = enabled)
+        wooferCore.groundShakerMode = enabled
+        dirtyCoefficients = true
+    }
+
+    fun setWooferCoreEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(wooferCoreEnabled = enabled)
+        wooferCore.enabled = enabled
+        dirtyCoefficients = true
+    }
+
+    fun setWooferProjectionPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        _state.value = _state.value.copy(wooferProjectionPercent = clamped)
+        wooferCore.projectionPercent = clamped
         dirtyCoefficients = true
     }
 
@@ -164,8 +183,11 @@ class BassDSPProcessor(
         cinemaMode: Boolean,
         nightMode: Boolean,
         centerHz: Float = _state.value.centerHz,
-        groundShakerMode: Boolean = _state.value.groundShakerMode
+        groundShakerMode: Boolean = _state.value.groundShakerMode,
+        wooferCoreEnabled: Boolean = _state.value.wooferCoreEnabled,
+        wooferProjectionPercent: Int = _state.value.wooferProjectionPercent
     ) {
+        val clampedProj = wooferProjectionPercent.coerceIn(0, 100)
         deviceMaxSafeBassGainDb = maxSafeGainDb.coerceIn(5f, 27.0f)
         _state.value = _state.value.copy(
             isEnabled = enabled,
@@ -177,8 +199,15 @@ class BassDSPProcessor(
             smartVocalClarity = smartVocalClarity,
             cinemaMode = cinemaMode,
             nightMode = nightMode,
-            groundShakerMode = groundShakerMode
+            groundShakerMode = groundShakerMode,
+            wooferCoreEnabled = wooferCoreEnabled,
+            wooferProjectionPercent = clampedProj
         )
+        wooferCore.enabled = wooferCoreEnabled
+        wooferCore.projectionPercent = clampedProj
+        wooferCore.groundShakerMode = groundShakerMode
+        wooferCore.bluetoothSpeakerMode = bluetoothSpeakerMode
+        wooferCore.bassIntensity01 = intensityPercent.coerceIn(0, 100) / 100.0
         dirtyCoefficients = true
     }
 
@@ -194,6 +223,7 @@ class BassDSPProcessor(
         harmonicLp.resetState()
         harmonicDcL = 0.0
         harmonicDcR = 0.0
+        wooferCore.resetState()
     }
 
     private fun effectiveParameters(state: BassEngineState): EffectiveDspParams {
@@ -461,6 +491,17 @@ class BassDSPProcessor(
             right[i] = outR
         }
 
+        // 4. WooferCore 3-Way Acoustic Matrix (virtual ported enclosure harmonics, dynamic anti-masking notch, far-field mid/vocal throw)
+        if (st.wooferCoreEnabled) {
+            val nightScale = if (st.nightMode) 0.65 else 1.0
+            wooferCore.enabled = true
+            wooferCore.bluetoothSpeakerMode = bluetoothSpeakerMode
+            wooferCore.groundShakerMode = st.groundShakerMode
+            wooferCore.projectionPercent = st.wooferProjectionPercent
+            wooferCore.bassIntensity01 = (st.intensityPercent / 100.0) * nightScale
+            wooferCore.processStereoBuffer(left, right, frameCount)
+        }
+
         val dynamicScaleFloat = protectionEngine.getDynamicBassScale().toFloat()
         if (abs(dynamicScaleFloat - st.dynamicBassScale) > 0.03f) {
             _state.value = st.copy(dynamicBassScale = dynamicScaleFloat)
@@ -484,12 +525,23 @@ class BassDSPProcessor(
         val mud = BiquadFilter().apply { configure(BiquadType.PEAKING, mudFreq, sampleRate, 1.10, eff.mudCutDb) }
         val vocal = BiquadFilter().apply { configure(BiquadType.PEAKING, vocalFreq, sampleRate, 0.85, eff.vocalBoostDb) }
 
+        val wooferExtraDb = if (st.wooferCoreEnabled) {
+            val nightScale = if (st.nightMode) 0.65 else 1.0
+            wooferCore.enabled = true
+            wooferCore.bluetoothSpeakerMode = bluetoothSpeakerMode
+            wooferCore.groundShakerMode = st.groundShakerMode
+            wooferCore.projectionPercent = st.wooferProjectionPercent
+            wooferCore.bassIntensity01 = (st.intensityPercent / 100.0) * nightScale
+            wooferCore.magnitudeDbAt(freqHz, sampleRate)
+        } else 0.0
+
         return hpf.magnitudeDbAt(freqHz, sampleRate) +
             shelf.magnitudeDbAt(freqHz, sampleRate) +
             subWeight.magnitudeDbAt(freqHz, sampleRate) +
             punch.magnitudeDbAt(freqHz, sampleRate) +
             mud.magnitudeDbAt(freqHz, sampleRate) +
-            vocal.magnitudeDbAt(freqHz, sampleRate)
+            vocal.magnitudeDbAt(freqHz, sampleRate) +
+            wooferExtraDb
     }
 
     private data class EffectiveDspParams(

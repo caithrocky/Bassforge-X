@@ -84,6 +84,7 @@ class AudioCompatibilityManager(
                 attachedToSession = engineState.usingDynamicsProcessing,
                 notes = when {
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.P -> "Requires Android 9+ (API 28); Equalizer fallback used"
+                    dynDesc != null && engineState.usingMultiBandCompressor -> "WooferCore 3-Way active: Pre-EQ + 4-band MBC + Post-EQ + A2DP Limiter"
                     dynDesc != null -> "Bluetooth-safe 4-band Pre-EQ + anti-mud Post-EQ + clean A2DP Limiter"
                     else -> "Not exposed by OEM audio HAL; Equalizer fallback active"
                 }
@@ -146,6 +147,10 @@ class AudioCompatibilityManager(
 
         val summary = when (mode) {
             AudioProcessingMode.GLOBAL_MIX_EFFECT -> when {
+                engineState.bluetoothOptimized && engineState.usingWooferCore && engineState.usingMultiBandCompressor ->
+                    "WooferCore 3-Way + 4-band MBC ($sessionLabel): ported woofer sub, 275 Hz crossover pocket, forward mids & far-field vocals."
+                engineState.bluetoothOptimized && engineState.usingWooferCore ->
+                    "WooferCore 3-Way active ($sessionLabel): +15 dB woofer sub, tight 6.5 dB crossover cap, strong mids & far-field vocal throw."
                 engineState.bluetoothOptimized && engineState.usingDynamicsProcessing ->
                     "BassEngine BT Speaker Tuned ($sessionLabel): 36–50 Hz heavy sub-bass + 295 Hz mud cut + crystal vocal clarity + A2DP limiter."
                 engineState.bluetoothOptimized ->
@@ -244,12 +249,17 @@ class AudioCompatibilityManager(
             compatibilityEqualizerMode = compatibilityEqualizerMode,
             deepBassMode = isDeepProfile,
             vocalClarityEnabled = bassState.smartVocalClarity,
-            isBluetoothSpeaker = isBluetoothSpeaker
+            isBluetoothSpeaker = isBluetoothSpeaker,
+            wooferCoreEnabled = bassState.wooferCoreEnabled,
+            wooferProjectionPercent = bassState.wooferProjectionPercent
         )
 
         refreshCapabilities()
 
         val appliedBassDb = when {
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && bassState.groundShakerMode -> (22.8f + 15.6f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && isDeepProfile -> (21.0f + 13.8f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled -> (15.2f + 9.7f) * boost01
             isBluetoothSpeaker && bassState.groundShakerMode -> (21.5f + 14.5f) * boost01
             isBluetoothSpeaker && isDeepProfile -> (19.5f + 12.2f) * boost01
             isBluetoothSpeaker -> (13.0f + 7.5f) * boost01

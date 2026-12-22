@@ -21,19 +21,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,12 +40,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.BassEngineState
@@ -65,10 +63,15 @@ import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.components.FrequencyResponseGraph
 import com.example.ui.components.ProtectionTelemetryCard
+import com.example.ui.components.StudioOpenSection
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.ConsoleRecess
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElevatedPanel
+import com.example.ui.theme.MetallicSilver
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalGreen
@@ -76,6 +79,7 @@ import com.example.ui.theme.SilverBorder
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -94,6 +98,8 @@ fun BassEngineScreen(
     onSafeHighPassChange: (Float) -> Unit,
     onSmartModesChange: (adaptation: Boolean?, vocal: Boolean?, cinema: Boolean?, night: Boolean?) -> Unit,
     onGroundShakerModeChange: (Boolean) -> Unit = {},
+    onWooferCoreChange: (Boolean) -> Unit = {},
+    onWooferProjectionChange: (Int) -> Unit = {},
     onUpdateProtectionConfig: (ProtectionConfig) -> Unit,
     onDynamicLoudnessChange: (Boolean) -> Unit,
     onAutoLevelChange: (Boolean) -> Unit,
@@ -107,19 +113,27 @@ fun BassEngineScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Deep Bass Engine Master & Drive Header
+        // 1. Open Master Header + Recessed Intensity/HPF Fader Bay
         item {
-            BassForgePanel(highlighted = bassState.isEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
                         Text(
                             text = "DEEP BASS ENGINE",
                             style = MaterialTheme.typography.headlineSmall,
@@ -128,7 +142,7 @@ fun BassEngineScreen(
                         Spacer(Modifier.height(4.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             ConsoleStatusPill(
                                 text = if (bassState.isEnabled) "ENGAGED" else "BYPASSED",
@@ -136,8 +150,8 @@ fun BassEngineScreen(
                             )
                             Text(
                                 text = "${bassState.activeProfile.displayName} • ${bassState.intensityPercent}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (bassState.isEnabled) CyanAccent else TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -146,33 +160,27 @@ fun BassEngineScreen(
                     Switch(
                         checked = bassState.isEnabled,
                         onCheckedChange = onToggleBass,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = ObsidianBlack,
-                            checkedTrackColor = ElectricBlue,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = ConsoleRecess,
-                            uncheckedBorderColor = SilverBorder
-                        ),
+                        colors = studioSwitchColors(),
                         modifier = Modifier.testTag("bass_engine_master_switch")
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = bassState.activeProfile.description,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -180,9 +188,10 @@ fun BassEngineScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("BASS INTENSITY", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                        ConsoleStatusPill(
+                        Text(
                             text = "${bassState.intensityPercent}%",
-                            color = if (bassState.isEnabled) CyanAccent else TextMuted
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (bassState.isEnabled) ElectricBlueBright else TextMuted
                         )
                     }
                     Slider(
@@ -190,14 +199,14 @@ fun BassEngineScreen(
                         onValueChange = { onIntensityChange(it.roundToInt()) },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(
-                            thumbColor = if (bassState.isEnabled) CyanAccent else TextMuted,
+                            thumbColor = if (bassState.isEnabled) TextPrimary else TextMuted,
                             activeTrackColor = if (bassState.isEnabled) ElectricBlue else TextMuted,
-                            inactiveTrackColor = ObsidianBlack
+                            inactiveTrackColor = ElevatedPanel
                         ),
                         modifier = Modifier.testTag("bass_intensity_slider")
                     )
 
-                    HorizontalDivider(color = CardBorder.copy(alpha = 0.5f))
+                    HorizontalDivider(thickness = 1.dp, color = CardBorder)
                     Spacer(Modifier.height(10.dp))
 
                     Row(
@@ -206,9 +215,10 @@ fun BassEngineScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("SUBSONIC HPF FLOOR", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                        ConsoleStatusPill(
+                        Text(
                             text = "${bassState.safeHighPassHz.roundToInt()} Hz",
-                            color = ElectricBlue
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanGlow
                         )
                     }
                     Slider(
@@ -216,30 +226,29 @@ fun BassEngineScreen(
                         onValueChange = onSafeHighPassChange,
                         valueRange = 22f..130f,
                         colors = SliderDefaults.colors(
-                            thumbColor = ElectricBlue,
-                            activeTrackColor = CyanAccent,
-                            inactiveTrackColor = ObsidianBlack
+                            thumbColor = CyanGlow,
+                            activeTrackColor = CyanGlow,
+                            inactiveTrackColor = ElevatedPanel
                         )
                     )
                 }
             }
         }
 
-        // 2. Target Center Frequency Chips (40 Hz .. 4000 Hz)
+        // 2. Target Center Frequency Band
         item {
-            BassForgePanel {
-                ConsoleSectionHeader(
-                    title = "TARGET FREQUENCY BAND (CENTER HZ)",
-                    icon = Icons.Rounded.Tune,
-                    iconTint = CyanAccent,
-                    trailing = {
-                        ConsoleStatusPill(
-                            text = "${bassState.centerHz.toInt()} Hz",
-                            color = CyanAccent
-                        )
-                    }
-                )
-                Spacer(Modifier.height(10.dp))
+            StudioOpenSection(
+                title = "TARGET FREQUENCY BAND",
+                subtitle = "Primary shelf center focus",
+                accentColor = ElectricBlue,
+                trailing = {
+                    Text(
+                        text = "${bassState.centerHz.toInt()} Hz",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricBlueBright
+                    )
+                }
+            ) {
                 BassFrequencyChipStrip(
                     selectedCenterHz = bassState.centerHz,
                     onSelectCenterHz = onSelectCenterHz
@@ -247,21 +256,82 @@ fun BassEngineScreen(
             }
         }
 
-        // 3. All 8 Selectable Bass Profiles
+        // 3. WooferCore 3-Way Acoustic Rack Module
         item {
-            BassForgePanel {
+            BassForgePanel(
+                highlighted = bassState.isEnabled && bassState.wooferCoreEnabled,
+                accentBorderColor = if (bassState.wooferCoreEnabled) ElectricBlue else null
+            ) {
                 ConsoleSectionHeader(
-                    title = "BASS PROFILES",
-                    icon = Icons.Rounded.GraphicEq,
-                    iconTint = CyanAccent,
+                    title = "WOOFERCORE 3-WAY MATRIX",
+                    iconTint = if (bassState.wooferCoreEnabled) ElectricBlue else TextMuted,
                     trailing = {
                         ConsoleStatusPill(
-                            text = bassState.activeProfile.displayName.uppercase(),
-                            color = CyanAccent
+                            text = if (bassState.wooferCoreEnabled) "ACTIVE" else "BYPASSED",
+                            color = if (bassState.wooferCoreEnabled) SignalGreen else TextMuted
                         )
                     }
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Virtual ported subwoofer synthesis with dynamic 275 Hz anti-masking crossover and far-field mid/vocal projection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                SettingToggleRow(
+                    title = "Enable WooferCore 3-Way",
+                    subtitle = "Ported sub weight, clean crossover, distant vocal throw",
+                    checked = bassState.wooferCoreEnabled,
+                    onCheckedChange = onWooferCoreChange,
+                    modifier = Modifier.testTag("bass_woofer_core_switch")
+                )
+                if (bassState.wooferCoreEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    ParamSlider(
+                        label = "Far-Field Mid & Vocal Throw",
+                        valueText = "${bassState.wooferProjectionPercent}%",
+                        value = bassState.wooferProjectionPercent.toFloat(),
+                        range = 0f..100f
+                    ) {
+                        onWooferProjectionChange(it.roundToInt())
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // Flush 4-band crossover readout bay
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(ConsoleRecess)
+                            .border(1.dp, CardBorder, RoundedCornerShape(5.dp))
+                            .padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CrossoverReadoutCell("SUB", "34–94 Hz", ElectricBlue, Modifier.weight(1f))
+                        VerticalDivider(modifier = Modifier.height(28.dp), thickness = 1.dp, color = CardBorder)
+                        CrossoverReadoutCell("XOVER", "275 Hz", CyanGlow, Modifier.weight(1f))
+                        VerticalDivider(modifier = Modifier.height(28.dp), thickness = 1.dp, color = CardBorder)
+                        CrossoverReadoutCell("MID", "1.1 kHz", CyanAccent, Modifier.weight(1f))
+                        VerticalDivider(modifier = Modifier.height(28.dp), thickness = 1.dp, color = CardBorder)
+                        CrossoverReadoutCell("VOCAL", "3.1 kHz", SignalGreen, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // 4. Bass Profiles Keycap Matrix
+        item {
+            StudioOpenSection(
+                title = "BASS PROFILES",
+                subtitle = "Select voicing curve",
+                accentColor = CyanGlow,
+                trailing = {
+                    ConsoleStatusPill(
+                        text = bassState.activeProfile.displayName.uppercase(),
+                        color = ElectricBlue
+                    )
+                }
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     BassProfile.entries.chunked(2).forEach { pair ->
                         Row(
@@ -270,28 +340,28 @@ fun BassEngineScreen(
                         ) {
                             pair.forEach { profile ->
                                 val selected = bassState.activeProfile == profile
-                                val cardBg by animateColorAsState(
-                                    targetValue = if (selected) ElectricBlue.copy(alpha = 0.18f) else ConsoleRecess,
-                                    animationSpec = tween(durationMillis = 180),
+                                val bg by animateColorAsState(
+                                    targetValue = if (selected) ElevatedPanel else ConsoleRecess,
+                                    animationSpec = tween(durationMillis = 140),
                                     label = "profileBg_${profile.name}"
                                 )
-                                val borderColor by animateColorAsState(
+                                val border by animateColorAsState(
                                     targetValue = if (selected) ElectricBlue else CardBorder,
-                                    animationSpec = tween(durationMillis = 180),
+                                    animationSpec = tween(durationMillis = 140),
                                     label = "profileBorder_${profile.name}"
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = cardBg,
-                                    border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = bg,
+                                    border = BorderStroke(1.dp, border),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = 68.dp)
+                                        .defaultMinSize(minHeight = 64.dp)
                                         .clickable { onSelectProfile(profile) }
                                         .testTag("profile_${profile.name.lowercase()}")
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(
@@ -302,25 +372,25 @@ fun BassEngineScreen(
                                             Text(
                                                 text = profile.displayName,
                                                 style = MaterialTheme.typography.titleSmall,
-                                                color = if (selected) CyanAccent else TextPrimary,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) TextPrimary else TextSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.CheckCircle,
-                                                    contentDescription = "Selected profile",
-                                                    tint = CyanAccent,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (selected) ElectricBlue else TextMuted.copy(alpha = 0.3f))
+                                            )
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = profile.tagLine.substringBefore("•").trim(),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (selected) TextSecondary else TextMuted,
+                                            color = if (selected) MetallicSilver else TextMuted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -333,21 +403,19 @@ fun BassEngineScreen(
             }
         }
 
-        // 3. Custom Bass Parametric Controls (shown when CUSTOM_BASS selected)
+        // 5. Custom Parametric Controls
         if (bassState.activeProfile == BassProfile.CUSTOM_BASS) {
             item {
                 val cp = bassState.customParams
-                BassForgePanel(highlighted = true) {
+                BassForgePanel(highlighted = true, accentBorderColor = CyanGlow) {
                     ConsoleSectionHeader(
-                        title = "CUSTOM PARAMETRIC SUBWOOFER",
-                        icon = Icons.Rounded.Tune,
-                        iconTint = CyanAccent,
+                        title = "PARAMETRIC SUBWOOFER",
+                        iconTint = CyanGlow,
                         trailing = {
-                            ConsoleStatusPill(text = "PARAMETRIC", color = CyanAccent)
+                            ConsoleStatusPill(text = "CUSTOM", color = CyanGlow)
                         }
                     )
-                    Spacer(Modifier.height(12.dp))
-
+                    Spacer(Modifier.height(10.dp))
                     ParamSlider("Low-Shelf Frequency", "${cp.shelfFreqHz.roundToInt()} Hz", cp.shelfFreqHz, 45f..150f) {
                         onUpdateCustomParams(cp.copy(shelfFreqHz = it))
                     }
@@ -367,7 +435,7 @@ fun BassEngineScreen(
             }
         }
 
-        // 4. Live Frequency Response Curve
+        // 6. Live Frequency Response Curve
         item {
             FrequencyResponseGraph(
                 evalMagnitudeDb = evalMagnitudeDb,
@@ -375,46 +443,43 @@ fun BassEngineScreen(
             )
         }
 
-        // 5. Intelligent Acoustic Modes
+        // 7. Intelligent Acoustic Modes (Open hairline list)
         item {
-            BassForgePanel {
-                ConsoleSectionHeader(
-                    title = "INTELLIGENT ACOUSTIC MODES",
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = ElectricBlue
-                )
-                Spacer(Modifier.height(8.dp))
-                SettingToggleRow("Smart Bass Adaptation", "Analyzes track crest & RMS to scale bass dynamically", bassState.smartBassAdaptation) {
+            StudioOpenSection(
+                title = "INTELLIGENT ACOUSTIC MODES",
+                accentColor = MetallicSilver
+            ) {
+                SettingToggleRow("Smart Bass Adaptation", "Analyzes crest & RMS to scale bass dynamically", bassState.smartBassAdaptation) {
                     onSmartModesChange(it, null, null, null)
                 }
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
-                SettingToggleRow("Smart Vocal Clarity", "Cuts 265Hz mud & preserves 3.1kHz vocal intelligibility", bassState.smartVocalClarity) {
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                SettingToggleRow("Smart Vocal Clarity", "Cuts 265 Hz mud & preserves 3.1 kHz vocal focus", bassState.smartVocalClarity) {
                     onSmartModesChange(null, it, null, null)
                 }
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow("Cinema Mode", "Expansive theatrical LFE warmth & dialogue focus", bassState.cinemaMode) {
                     onSmartModesChange(null, null, it, null)
                 }
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
-                SettingToggleRow("Night Mode", "Controls sub-bass peaks & compresses dynamic jumps", bassState.nightMode) {
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                SettingToggleRow("Night Mode", "Controls sub-bass peaks & dynamic jumps", bassState.nightMode) {
                     onSmartModesChange(null, null, null, it)
                 }
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow(
                     title = "Ground Shaker Mode",
-                    subtitle = "Ultra-deep 48 Hz soft sub-bass foundation with cushioned Bluetooth sustain & extra 350 Hz vocal clarity",
+                    subtitle = "Ultra-deep 48 Hz foundation with cushioned sustain & 350 Hz vocal clarity",
                     checked = bassState.groundShakerMode,
                     onCheckedChange = onGroundShakerModeChange,
                     modifier = Modifier.testTag("bass_ground_shaker_switch")
                 )
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow(
                     title = "Dynamic Loudness",
                     subtitle = "Fletcher-Munson low-volume contour",
                     checked = volumeState.dynamicLoudnessEnabled,
                     onCheckedChange = onDynamicLoudnessChange
                 )
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow(
                     title = "Auto Level Balancing",
                     subtitle = "Gentle RMS normalization across tracks",
@@ -424,13 +489,16 @@ fun BassEngineScreen(
             }
         }
 
-        // 6. Guided Bass Calibration (Real Test Tones)
+        // 8. Guided Calibration Rack Plate
         item {
-            BassForgePanel(highlighted = calibrationState.isPlayingTone) {
+            BassForgePanel(
+                highlighted = calibrationState.isPlayingTone,
+                accentBorderColor = if (calibrationState.isPlayingTone) SignalAmber else null
+            ) {
                 ConsoleSectionHeader(
                     title = "GUIDED BASS CALIBRATION",
                     icon = Icons.Rounded.Waves,
-                    iconTint = if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue,
+                    iconTint = if (calibrationState.isPlayingTone) SignalAmber else MetallicSilver,
                     trailing = if (calibrationState.isPlayingTone) {
                         {
                             ConsoleStatusPill(
@@ -442,7 +510,7 @@ fun BassEngineScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Play pure sine tones on your connected speaker. Find the lowest frequency that sounds clean without rattling, then tap Set Floor.",
+                    text = "Play pure sine tones on your connected speaker to find the lowest clean frequency before rattling, then set the HPF floor.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -453,30 +521,36 @@ fun BassEngineScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(30f, 40f, 50f, 65f, 80f, 100f, 120f).forEach { freq ->
-                        val active = calibrationState.isPlayingTone && kotlin.math.abs(calibrationState.activeFreqHz - freq) < 1f
-                        FilledTonalButton(
+                        val active = calibrationState.isPlayingTone && abs(calibrationState.activeFreqHz - freq) < 1f
+                        Surface(
                             onClick = { onPlayTone(freq) },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) CyanAccent else CardBorder),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (active) ElectricBlue else ConsoleRecess,
-                                contentColor = if (active) ObsidianBlack else TextPrimary
-                            ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (active) ElectricBlue else ConsoleRecess,
+                            border = BorderStroke(1.dp, if (active) ElectricBlue else CardBorder),
+                            modifier = Modifier.defaultMinSize(minWidth = 66.dp, minHeight = 48.dp)
                         ) {
-                            Text("${freq.toInt()} Hz", style = MaterialTheme.typography.labelMedium)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = "${freq.toInt()} Hz",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) ObsidianBlack else TextPrimary
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = { if (calibrationState.isPlayingTone) onStopTone() else onPlaySweep() },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(5.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue,
                             contentColor = ObsidianBlack
@@ -486,11 +560,11 @@ fun BassEngineScreen(
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (calibrationState.isPlayingTone) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Stop calibration tone")
+                            Icon(Icons.Rounded.Stop, contentDescription = "Stop calibration tone", modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Stop (${calibrationState.activeFreqHz.roundToInt()} Hz)")
                         } else {
-                            Text("Run 20–200Hz Sweep")
+                            Text("Run 20–200 Hz Sweep")
                         }
                     }
 
@@ -500,50 +574,47 @@ fun BassEngineScreen(
                                 onSafeHighPassChange(calibrationState.activeFreqHz)
                                 onStopTone()
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(5.dp),
+                            border = BorderStroke(1.dp, SilverBorder),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text("Set ${calibrationState.activeFreqHz.roundToInt()}Hz Floor", color = CyanAccent)
+                            Text("Set ${calibrationState.activeFreqHz.roundToInt()} Hz Floor", color = TextPrimary)
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onOpenTestToneLab,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(5.dp),
+                    border = BorderStroke(1.dp, CardBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Text("Open Dedicated 20–200 Hz Test Tone Lab", color = CyanAccent)
+                    Text("Open 20–200 Hz Test Tone Lab", color = TextSecondary)
                 }
             }
         }
 
-        // 7. Speaker Protection Telemetry
+        // 9. Speaker Protection Telemetry
         item {
             ProtectionTelemetryCard(telemetry = protectionTelemetry)
         }
 
-        // 8. Speaker Protection Thresholds
+        // 10. Protection Engine Thresholds
         item {
-            BassForgePanel {
-                ConsoleSectionHeader(
-                    title = "PROTECTION ENGINE THRESHOLDS",
-                    icon = Icons.Rounded.Shield,
-                    iconTint = SignalAmber
-                )
-                Spacer(Modifier.height(8.dp))
-                SettingToggleRow("Peak Limiter & Soft Clipping Guard", "Prevents digital clipping & harsh square waves", protectionConfig.limiterEnabled) {
+            StudioOpenSection(
+                title = "PROTECTION THRESHOLDS",
+                accentColor = SignalAmber
+            ) {
+                SettingToggleRow("Peak Limiter & Soft Clip Guard", "Prevents digital clipping & square waves", protectionConfig.limiterEnabled) {
                     onUpdateProtectionConfig(protectionConfig.copy(limiterEnabled = it))
                 }
-                HorizontalDivider(color = CardBorder.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 1.dp, color = CardBorder)
                 SettingToggleRow("DC Offset Removal Filter", "Prevents speaker cone offset asymmetry", protectionConfig.dcOffsetFilterEnabled) {
                     onUpdateProtectionConfig(protectionConfig.copy(dcOffsetFilterEnabled = it))
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 ParamSlider("Limiter Ceiling", "${String.format("%.1f", protectionConfig.limiterCeilingDb)} dBFS", protectionConfig.limiterCeilingDb, -3.0f..-0.2f) {
                     onUpdateProtectionConfig(protectionConfig.copy(limiterCeilingDb = it))
                 }
@@ -552,6 +623,25 @@ fun BassEngineScreen(
                 }
             }
         }
+
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun CrossoverReadoutCell(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = accent)
+        Spacer(Modifier.height(2.dp))
+        Text(text = value, style = MaterialTheme.typography.labelMedium, color = TextPrimary, maxLines = 1)
     }
 }
 
@@ -567,9 +657,9 @@ private fun ParamSlider(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(ConsoleRecess)
-            .border(1.dp, CardBorder.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+            .border(1.dp, CardBorder, RoundedCornerShape(5.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(
@@ -578,20 +668,29 @@ private fun ParamSlider(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            ConsoleStatusPill(text = valueText, color = CyanAccent)
+            Text(valueText, style = MaterialTheme.typography.labelMedium, color = TextPrimary)
         }
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = CyanAccent,
+                thumbColor = TextPrimary,
                 activeTrackColor = ElectricBlue,
-                inactiveTrackColor = ObsidianBlack
+                inactiveTrackColor = ElevatedPanel
             )
         )
     }
 }
+
+@Composable
+fun studioSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = ObsidianBlack,
+    checkedTrackColor = ElectricBlue,
+    uncheckedThumbColor = TextSecondary,
+    uncheckedTrackColor = ConsoleRecess,
+    uncheckedBorderColor = SilverBorder
+)
 
 @Composable
 fun SettingToggleRow(
@@ -604,12 +703,16 @@ fun SettingToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 52.dp)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(Modifier.height(2.dp))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextMuted)
@@ -617,13 +720,7 @@ fun SettingToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = ObsidianBlack,
-                checkedTrackColor = ElectricBlue,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = ConsoleRecess,
-                uncheckedBorderColor = SilverBorder
-            ),
+            colors = studioSwitchColors(),
             modifier = modifier
         )
     }

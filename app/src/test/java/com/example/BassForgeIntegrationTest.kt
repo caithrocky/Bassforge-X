@@ -200,6 +200,8 @@ class BassForgeIntegrationTest {
     @Test
     fun `navigating to test tone screen shows 20-200 Hz sweep and frequency chips`() {
         composeTestRule.waitForIdle()
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("home_open_test_tone_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("TEST TONE & SWEEP LAB").assertIsDisplayed()

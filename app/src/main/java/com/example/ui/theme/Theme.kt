@@ -12,11 +12,11 @@ private val BassForgeDarkColorScheme = darkColorScheme(
     onPrimary = ObsidianBlack,
     primaryContainer = ElectricBlueDim,
     onPrimaryContainer = TextPrimary,
-    secondary = CyanAccent,
+    secondary = CyanGlow,
     onSecondary = ObsidianBlack,
     secondaryContainer = ElevatedPanel,
-    onSecondaryContainer = CyanAccent,
-    tertiary = CyanGlow,
+    onSecondaryContainer = TextPrimary,
+    tertiary = SignalGreen,
     onTertiary = ObsidianBlack,
     background = ObsidianBlack,
     onBackground = TextPrimary,
@@ -25,17 +25,18 @@ private val BassForgeDarkColorScheme = darkColorScheme(
     surfaceVariant = ElevatedPanel,
     onSurfaceVariant = TextSecondary,
     outline = CardBorder,
-    outlineVariant = TextMuted,
+    outlineVariant = SilverBorder,
     error = SignalRed,
     onError = TextPrimary
 )
 
+// Tight architectural radii — machined studio hardware, never puffy pills
 val BassForgeShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(3.dp),
+    small = RoundedCornerShape(5.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(14.dp)
 )
 
 @Composable

@@ -160,6 +160,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             cinemaMode = false,
             nightMode = false,
             groundShakerMode = false,
+            wooferCoreEnabled = true,
+            wooferProjectionPercent = if (deviceType == OutputDeviceType.BLUETOOTH_SPEAKER) 90 else 72,
             selectedCenterHz = defaultCenterHz,
             safeHighPassHz = deviceType.recommendedHighPassHz
         )
@@ -203,6 +205,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             cinemaMode = cinemaMode,
             nightMode = nightMode,
             groundShakerMode = groundShakerMode,
+            wooferCoreEnabled = wooferCoreEnabled,
+            wooferProjectionPercent = wooferProjectionPercent.coerceIn(0, 100),
             selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
             lastUsedTimestamp = lastUsedTimestamp
@@ -236,6 +240,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             cinemaMode = cinemaMode,
             nightMode = nightMode,
             groundShakerMode = groundShakerMode,
+            wooferCoreEnabled = wooferCoreEnabled,
+            wooferProjectionPercent = wooferProjectionPercent,
             selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
             lastUsedTimestamp = lastUsedTimestamp

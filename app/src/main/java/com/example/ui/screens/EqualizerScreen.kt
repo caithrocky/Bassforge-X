@@ -19,26 +19,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,17 +52,21 @@ import com.example.ui.components.BassForgePanel
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.components.FrequencyResponseGraph
+import com.example.ui.components.StudioOpenSection
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.ConsoleRecess
-import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElevatedPanel
+import com.example.ui.theme.MetallicSilver
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalGreen
-import com.example.ui.theme.SilverBorder
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -83,22 +83,30 @@ fun EqualizerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Master Equalizer Switch (OFF by default)
+        // 1. Open Master Header & Band Mode Selector
         item {
-            BassForgePanel(highlighted = eqState.isEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = "GRAPHIC EQUALIZER",
@@ -106,147 +114,150 @@ fun EqualizerScreen(
                                 color = TextPrimary
                             )
                             ConsoleStatusPill(
-                                text = if (eqState.isEnabled) "ON" else "OFF",
+                                text = if (eqState.isEnabled) "ENGAGED" else "BYPASSED",
                                 color = if (eqState.isEnabled) SignalGreen else TextMuted
                             )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (eqState.isEnabled) {
-                                "${eqState.bandMode.label} Active • ${eqState.activePreset.displayName}"
+                                "${eqState.bandMode.label} • ${eqState.activePreset.displayName}"
                             } else {
-                                "OFF by default • Independent from Bass Engine"
+                                "Independent from Bass Engine • OFF by default"
                             },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (eqState.isEnabled) CyanAccent else TextMuted
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
                         )
                     }
                     Switch(
                         checked = eqState.isEnabled,
                         onCheckedChange = onSetEqEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = ObsidianBlack,
-                            checkedTrackColor = ElectricBlue,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = ConsoleRecess,
-                            uncheckedBorderColor = SilverBorder
-                        ),
+                        colors = studioSwitchColors(),
                         modifier = Modifier.testTag("equalizer_master_switch")
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // 5-Band / 10-Band / 20-Band Selector
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
+                // Sharp segmented band count tabs
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    EqBandMode.entries.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            selected = eqState.bandMode == mode,
+                    EqBandMode.entries.forEach { mode ->
+                        val selected = eqState.bandMode == mode
+                        Surface(
                             onClick = { onSelectBandMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(idx, EqBandMode.entries.size),
-                            border = BorderStroke(
-                                1.dp,
-                                if (eqState.bandMode == mode) ElectricBlue else CardBorder
-                            ),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = ElectricBlue.copy(alpha = 0.24f),
-                                activeContentColor = CyanAccent,
-                                inactiveContainerColor = ConsoleRecess,
-                                inactiveContentColor = TextSecondary
-                            )
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (selected) ElevatedPanel else ConsoleRecess,
+                            border = BorderStroke(1.dp, if (selected) ElectricBlue else CardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (selected) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .width(18.dp)
+                                                .height(2.dp)
+                                                .background(ElectricBlue)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
                 if (eqState.conflictGuardActive) {
                     Spacer(Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = ConsoleRecess,
-                        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.55f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(ConsoleRecess)
+                            .border(1.dp, SignalAmber.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Conflict Guard active: trimmed sub-160Hz EQ by ${String.format("%.1f", eqState.conflictCompensationDb)} dB to prevent stacking with Bass Engine.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SignalAmber
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = SignalAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Conflict Guard trimmed sub-160 Hz by ${String.format("%.1f", eqState.conflictCompensationDb)} dB to avoid stacking with Bass Engine.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalAmber
+                        )
                     }
                 }
             }
         }
 
-        // Presets Strip
+        // 2. Presets Keycap Strip (Open Section)
         item {
-            BassForgePanel {
-                ConsoleSectionHeader(
-                    title = "EQUALIZER PRESETS",
-                    icon = Icons.Rounded.Equalizer,
-                    iconTint = if (eqState.isEnabled) CyanAccent else TextSecondary,
-                    trailing = {
-                        ConsoleStatusPill(
-                            text = eqState.activePreset.displayName.uppercase(),
-                            color = if (eqState.isEnabled) CyanAccent else TextMuted
-                        )
-                    }
-                )
-                Spacer(Modifier.height(10.dp))
+            StudioOpenSection(
+                title = "PRESETS",
+                accentColor = ElectricBlue,
+                trailing = {
+                    ConsoleStatusPill(
+                        text = eqState.activePreset.displayName.uppercase(),
+                        color = if (eqState.isEnabled) ElectricBlue else TextMuted
+                    )
+                }
+            ) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(EqPreset.entries) { preset ->
                         val selected = eqState.activePreset == preset
                         val bgColor by animateColorAsState(
-                            targetValue = if (selected) ElectricBlue.copy(alpha = 0.22f) else ConsoleRecess,
-                            animationSpec = tween(durationMillis = 180),
+                            targetValue = if (selected) ElevatedPanel else ConsoleRecess,
+                            animationSpec = tween(durationMillis = 140),
                             label = "eqPresetBg_${preset.name}"
                         )
                         val borderColor by animateColorAsState(
                             targetValue = if (selected) ElectricBlue else CardBorder,
-                            animationSpec = tween(durationMillis = 180),
+                            animationSpec = tween(durationMillis = 140),
                             label = "eqPresetBorder_${preset.name}"
                         )
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(4.dp),
                             color = bgColor,
-                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                            border = BorderStroke(1.dp, borderColor),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 44.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clickable { onSelectPreset(preset) }
                                 .testTag("eq_preset_${preset.name.lowercase()}")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = CyanAccent,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) ElectricBlue else TextMuted.copy(alpha = 0.3f))
+                                )
                                 Text(
                                     text = preset.displayName,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) CyanAccent else TextSecondary
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) TextPrimary else TextSecondary
                                 )
                             }
                         }
@@ -255,7 +266,7 @@ fun EqualizerScreen(
             }
         }
 
-        // Frequency Response Graph
+        // 3. Live Frequency Response Curve
         item {
             FrequencyResponseGraph(
                 evalMagnitudeDb = evalMagnitudeDb,
@@ -263,16 +274,16 @@ fun EqualizerScreen(
             )
         }
 
-        // Independent Band Sliders
+        // 4. Precision Fader Bank Plate
         item {
-            BassForgePanel {
+            BassForgePanel(highlighted = eqState.isEnabled) {
                 ConsoleSectionHeader(
-                    title = "${eqState.bandMode.label.uppercase()} FADERS",
-                    icon = Icons.Rounded.Tune,
-                    iconTint = if (eqState.isEnabled) ElectricBlue else TextMuted,
+                    title = "${eqState.bandMode.label.uppercase()} FADER BANK",
+                    iconTint = if (eqState.isEnabled) ElectricBlue else MetallicSilver,
                     trailing = {
-                        ConsoleStatusPill(
-                            text = if (eqState.isEnabled) "-12 dB TO +12 dB" else "BYPASSED",
+                        Text(
+                            text = if (eqState.isEnabled) "±12 dB" else "BYPASSED",
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (eqState.isEnabled) TextSecondary else TextMuted
                         )
                     }
@@ -295,24 +306,13 @@ fun EqualizerScreen(
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ConsoleRecess)
-                                .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = freqLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (eqState.isEnabled) TextPrimary else TextMuted,
-                                maxLines = 1
-                            )
-                        }
-
-                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = freqLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (eqState.isEnabled) TextPrimary else TextMuted,
+                            maxLines = 1,
+                            modifier = Modifier.width(56.dp)
+                        )
 
                         Slider(
                             value = gain,
@@ -320,48 +320,40 @@ fun EqualizerScreen(
                             valueRange = -12f..12f,
                             enabled = eqState.isEnabled,
                             colors = SliderDefaults.colors(
-                                thumbColor = if (eqState.isEnabled) CyanAccent else TextMuted,
-                                activeTrackColor = if (eqState.isEnabled) ElectricBlue else TextMuted,
+                                thumbColor = if (eqState.isEnabled) TextPrimary else TextMuted,
+                                activeTrackColor = if (eqState.isEnabled) {
+                                    if (gain >= 0f) ElectricBlue else CyanGlow
+                                } else TextMuted,
                                 inactiveTrackColor = ConsoleRecess,
-                                disabledThumbColor = TextMuted.copy(alpha = 0.5f),
+                                disabledThumbColor = TextMuted.copy(alpha = 0.45f),
                                 disabledActiveTrackColor = CardBorder,
                                 disabledInactiveTrackColor = ConsoleRecess
                             ),
                             modifier = Modifier.weight(1f)
                         )
 
-                        Spacer(Modifier.width(8.dp))
-
-                        Box(
-                            modifier = Modifier
-                                .width(56.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ConsoleRecess)
-                                .border(
-                                    1.dp,
-                                    if (!eqState.isEnabled) CardBorder.copy(alpha = 0.6f)
-                                    else if (kotlin.math.abs(gain) > 0.2f) ElectricBlue.copy(alpha = 0.45f)
-                                    else CardBorder,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = String.format("%+.1f", gain),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (!eqState.isEnabled) TextMuted else if (gain >= 0f) CyanAccent else ElectricBlue,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = String.format("%+.1f", gain),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                !eqState.isEnabled -> TextMuted
+                                abs(gain) <= 0.1f -> TextSecondary
+                                gain > 0f -> ElectricBlueBright
+                                else -> CyanGlow
+                            },
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.width(44.dp)
+                        )
                     }
 
                     if (idx < eqState.bandMode.frequenciesHz.lastIndex) {
-                        HorizontalDivider(color = CardBorder.copy(alpha = 0.30f))
+                        HorizontalDivider(thickness = 1.dp, color = CardBorder.copy(alpha = 0.4f))
                     }
                 }
             }
         }
+
+        item { Spacer(Modifier.height(8.dp)) }
     }
 }

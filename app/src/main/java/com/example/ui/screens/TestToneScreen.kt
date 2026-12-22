@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,14 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,8 +35,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,10 +53,13 @@ import com.example.ui.components.BassFrequencyChipStrip
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
 import com.example.ui.components.FrequencyResponseGraph
+import com.example.ui.components.StudioOpenSection
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.ConsoleRecess
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElevatedPanel
+import com.example.ui.theme.MetallicSilver
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalGreen
@@ -69,10 +70,6 @@ import com.example.ui.theme.TextSecondary
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Dedicated Test Tone & 20-200 Hz Sine Sweep Lab screen so users can audition
- * every BassEngine frequency band in real time on headphones or speakers.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TestToneScreen(
@@ -95,18 +92,18 @@ fun TestToneScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Studio Header & Engine Quick Switch
+        // 1. Minimal Studio Top Bar
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 760.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 IconButton(
                     onClick = {
@@ -115,9 +112,9 @@ fun TestToneScreen(
                     },
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(5.dp))
                         .testTag("test_tone_back_button")
                 ) {
                     Icon(
@@ -133,7 +130,7 @@ fun TestToneScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Audition 20–200 Hz sine sweep & live BassEngine bands",
+                        text = "20–200 Hz sweep & spot sine generator",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -141,31 +138,28 @@ fun TestToneScreen(
                 Switch(
                     checked = bassState.isEnabled,
                     onCheckedChange = onToggleBass,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianBlack,
-                        checkedTrackColor = ElectricBlue,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = ConsoleRecess,
-                        uncheckedBorderColor = SilverBorder
-                    ),
+                    colors = studioSwitchColors(),
                     modifier = Modifier.testTag("test_tone_master_switch")
                 )
             }
         }
 
-        // 2. 20-200 Hz Log Sine Sweep Card
+        // 2. Signal Sweep Generator Rack Module
         item {
-            BassForgePanel(highlighted = calibrationState.isPlayingTone) {
+            BassForgePanel(
+                highlighted = calibrationState.isPlayingTone,
+                accentBorderColor = if (calibrationState.isPlayingTone) SignalAmber else null
+            ) {
                 ConsoleSectionHeader(
                     title = "20–200 HZ SINE SWEEP",
                     icon = Icons.Rounded.Waves,
-                    iconTint = if (calibrationState.isPlayingTone) CyanAccent else ElectricBlue,
+                    iconTint = if (calibrationState.isPlayingTone) SignalAmber else MetallicSilver,
                     trailing = {
                         ConsoleStatusPill(
                             text = if (calibrationState.isPlayingTone) {
                                 "${calibrationState.activeFreqHz.roundToInt()} Hz LIVE"
                             } else {
-                                "READY • 20–200 Hz"
+                                "READY"
                             },
                             color = if (calibrationState.isPlayingTone) SignalGreen else TextMuted
                         )
@@ -173,25 +167,25 @@ fun TestToneScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Plays a continuous smooth 20–200 Hz logarithmic sine sweep through the active BassEngine audiofx session so you can hear deep sub-weight, shoulder smoothness, and limiter headroom.",
+                    text = "Generates a continuous logarithmic sine sweep through the active BassEngine chain to audition sub-weight, smoothness, and limiter headroom.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
 
                 if (calibrationState.isPlayingTone && calibrationState.isSweeping) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(
                         progress = { calibrationState.sweepProgress.coerceIn(0f, 1f) },
-                        color = CyanAccent,
+                        color = ElectricBlue,
                         trackColor = ConsoleRecess,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -200,7 +194,7 @@ fun TestToneScreen(
                         onClick = {
                             if (calibrationState.isPlayingTone) onStopTone() else onPlaySweep20To200()
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(5.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue,
                             contentColor = ObsidianBlack
@@ -212,39 +206,37 @@ fun TestToneScreen(
                     ) {
                         Icon(
                             imageVector = if (calibrationState.isPlayingTone) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (calibrationState.isPlayingTone) {
                                 "Stop (${calibrationState.activeFreqHz.roundToInt()} Hz)"
                             } else {
-                                "Play 20–200 Hz Sweep"
+                                "Run Sweep"
                             }
                         )
                     }
 
                     OutlinedButton(
                         onClick = { onPlayTone(bassState.centerHz) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(1.dp, SilverBorder),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Text("Play ${bassState.centerHz.toInt()} Hz", color = CyanAccent)
+                        Text("Play ${bassState.centerHz.toInt()} Hz", color = TextPrimary)
                     }
                 }
             }
         }
 
-        // 3. Individual Pure Sine Spot Frequencies
+        // 3. Spot Pure Sine Frequencies
         item {
-            BassForgePanel {
-                ConsoleSectionHeader(
-                    title = "SPOT SINE TONES",
-                    icon = Icons.Rounded.GraphicEq,
-                    iconTint = ElectricBlue
-                )
-                Spacer(Modifier.height(10.dp))
+            StudioOpenSection(
+                title = "SPOT SINE FREQUENCIES",
+                accentColor = ElectricBlue
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -252,39 +244,36 @@ fun TestToneScreen(
                     listOf(20f, 40f, 60f, 70f, 100f, 150f, 200f, 350f).forEach { freq ->
                         val active = calibrationState.isPlayingTone && !calibrationState.isSweeping &&
                             abs(calibrationState.activeFreqHz - freq) < 1f
-                        FilledTonalButton(
+                        Surface(
                             onClick = { onPlayTone(freq) },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) CyanAccent else CardBorder),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (active) ElectricBlue else ConsoleRecess,
-                                contentColor = if (active) ObsidianBlack else TextPrimary
-                            ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (active) ElectricBlue else ConsoleRecess,
+                            border = BorderStroke(1.dp, if (active) ElectricBlue else CardBorder),
+                            modifier = Modifier.defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
                         ) {
-                            Text("${freq.toInt()} Hz", style = MaterialTheme.typography.labelMedium)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = "${freq.toInt()} Hz",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) ObsidianBlack else TextPrimary
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 4. Live Center Frequency Chips + Boost Control
+        // 4. Live Band & Boost Tuning
         item {
-            BassForgePanel(highlighted = bassState.isEnabled) {
-                ConsoleSectionHeader(
-                    title = "LIVE BAND & BOOST TUNING",
-                    icon = Icons.Rounded.Tune,
-                    iconTint = CyanAccent,
-                    trailing = {
-                        ConsoleStatusPill(
-                            text = "${activeBand.label} (${activeBand.centerHz.toInt()} Hz)",
-                            color = if (bassState.isEnabled) CyanAccent else TextMuted
-                        )
-                    }
-                )
-                Spacer(Modifier.height(10.dp))
-
+            StudioOpenSection(
+                title = "LIVE BAND & BOOST",
+                subtitle = "${activeBand.label} • ${activeBand.centerHz.toInt()} Hz",
+                accentColor = if (bassState.isEnabled) ElectricBlue else TextMuted
+            ) {
                 BassFrequencyChipStrip(
                     selectedCenterHz = bassState.centerHz,
                     onSelectCenterHz = onSelectCenterHz
@@ -294,10 +283,10 @@ fun TestToneScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -305,9 +294,10 @@ fun TestToneScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("BOOST INTENSITY", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                        ConsoleStatusPill(
+                        Text(
                             text = "${bassState.intensityPercent}% (+${String.format("%.1f", 9f * boost01)} dB)",
-                            color = if (bassState.isEnabled) CyanAccent else TextMuted
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (bassState.isEnabled) ElectricBlueBright else TextMuted
                         )
                     }
                     Slider(
@@ -315,17 +305,17 @@ fun TestToneScreen(
                         onValueChange = { onIntensityChange(it.roundToInt()) },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(
-                            thumbColor = if (bassState.isEnabled) CyanAccent else TextMuted,
+                            thumbColor = if (bassState.isEnabled) TextPrimary else TextMuted,
                             activeTrackColor = if (bassState.isEnabled) ElectricBlue else TextMuted,
-                            inactiveTrackColor = ObsidianBlack
+                            inactiveTrackColor = ElevatedPanel
                         )
                     )
                     Text(
                         text = if (engineTelemetry.isActive) {
                             val stage = if (engineTelemetry.usingDynamicsProcessing) "DynamicsProcessing" else "Equalizer Fallback"
-                            "Active on session(s) ${engineTelemetry.attachedSessions.joinToString(", ")} • $stage • BassBoost ${engineTelemetry.appliedBassBoostStrength}/600"
+                            "Session(s) ${engineTelemetry.attachedSessions.joinToString(", ")} • $stage • BassBoost ${engineTelemetry.appliedBassBoostStrength}/600"
                         } else {
-                            "BassEngine bypassed — toggle switch ON above to audition boosted vs dry tone"
+                            "BassEngine bypassed — toggle switch ON above to audition boosted output"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (engineTelemetry.isActive) SignalGreen else TextMuted
@@ -341,5 +331,7 @@ fun TestToneScreen(
                 safeHighPassHz = bassState.safeHighPassHz
             )
         }
+
+        item { Spacer(Modifier.height(8.dp)) }
     }
 }

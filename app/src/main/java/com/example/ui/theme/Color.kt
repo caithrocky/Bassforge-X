@@ -2,25 +2,28 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Deep Obsidian, Midnight Navy & Precision Audio Hardware Palette
-val ObsidianBlack = Color(0xFF04070E)
-val DeepSlate = Color(0xFF09101E)
-val ElevatedPanel = Color(0xFF101A2D)
-val ConsoleRecess = Color(0xFF060B15)
-val CardBorder = Color(0xFF1B2B46)
-val SilverBorder = Color(0xFF334766)
-val MetallicSilver = Color(0xFFC8D4E6)
+// Anodized Reference Console — Warm Matte Carbon, Brushed Titanium & Signal Copper
+val ObsidianBlack = Color(0xFF0E0E10)      // Matte anodized carbon chassis
+val DeepSlate = Color(0xFF151518)          // Machined rail & navigation surface
+val ElevatedPanel = Color(0xFF1D1D22)      // Subtle raised control plate
+val ConsoleRecess = Color(0xFF0A0A0C)      // Recessed meter / graph instrument bay
+val CardBorder = Color(0xFF2B2B31)         // Quiet hairline structural rule
+val SilverBorder = Color(0xFF474750)       // Machined aluminum keycap bevel
+val MetallicSilver = Color(0xFFC9C4BC)     // Warm raw brushed aluminum markings
 
-val ElectricBlue = Color(0xFF00B4FF)
-val ElectricBlueBright = Color(0xFF42CEFF)
-val ElectricBlueDim = Color(0xFF005C8A)
-val CyanAccent = Color(0xFF00E5FF)
-val CyanGlow = Color(0xFF1EF4D8)
+// Primary hardware signal accent — JBL-inspired Studio Copper / Signal Vermilion
+val ElectricBlue = Color(0xFFF25C24)       // Primary hardware accent (Signal Copper)
+val ElectricBlueBright = Color(0xFFFF8252) // Pressed / highlight copper
+val ElectricBlueDim = Color(0xFF5A210C)    // Deep anodized copper recess
+val CyanAccent = Color(0xFFF2EFE9)         // Warm ivory active readout ink
+val CyanGlow = Color(0xFFD8A856)           // Warm studio brass (mid / crossover highlight)
 
-val TextPrimary = Color(0xFFF3F7FD)
-val TextSecondary = Color(0xFF9FB2CE)
-val TextMuted = Color(0xFF677B9B)
+// Typography — Warm Ivory & Pewter Silkscreen
+val TextPrimary = Color(0xFFF2EFE9)        // High-contrast warm ivory
+val TextSecondary = Color(0xFFA8A39B)      // Warm pewter body text
+val TextMuted = Color(0xFF706C65)          // Silkscreen tick / metadata ink
 
-val SignalGreen = Color(0xFF00E676)
-val SignalAmber = Color(0xFFFFB300)
-val SignalRed = Color(0xFFFF4560)
+// Restrained instrument status signals
+val SignalGreen = Color(0xFF43B577)        // Studio sage (active / clean lock)
+val SignalAmber = Color(0xFFDFA33E)        // Warm VU amber (limiting / caution)
+val SignalRed = Color(0xFFE0484D)          // Peak clip crimson

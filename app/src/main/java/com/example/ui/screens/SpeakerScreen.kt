@@ -24,28 +24,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BluetoothConnected
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +82,8 @@ import com.example.dsp.CalibrationState
 import com.example.ui.components.BassForgePanel
 import com.example.ui.components.ConsoleSectionHeader
 import com.example.ui.components.ConsoleStatusPill
+import com.example.ui.components.StudioKeycapToggle
+import com.example.ui.components.StudioOpenSection
 import com.example.ui.theme.CardBorder
 import com.example.ui.theme.ConsoleRecess
 import com.example.ui.theme.CyanAccent
@@ -101,7 +103,6 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -152,7 +153,6 @@ object SpeakerExcursionPhysics {
             else -> 1f
         }
 
-        // Volume genuinely governs physical speaker excursion
         val effectiveVolumeScale = (sysRatio * enhancerFactor * boosterFactor).coerceIn(0f, 1.85f)
 
         val toneActive = calibrationState.isPlayingTone
@@ -202,7 +202,6 @@ object SpeakerExcursionPhysics {
         } else 0f
         val bassLiftRatio = 10f.pow(liftDb / 20f).coerceIn(1f, 3.2f)
 
-        // Limiter keeps extreme overdrive smooth & safe instead of flat-topping
         val protectionClamp = if (protectionTelemetry.isLimiting) {
             (1f - (abs(protectionTelemetry.gainReductionDb) / 28f)).coerceIn(0.74f, 0.96f)
         } else 1f
@@ -213,14 +212,12 @@ object SpeakerExcursionPhysics {
             (rawBassSignal * sysRatio).coerceIn(0f, 1f)
         }
 
-        // Before Bass Tune represents the un-boosted speaker excursion at normal system volume
         val beforeBass01 = if (bassState.isEnabled) {
             ((rawBassSignal / (1f + (bassLiftRatio - 1f) * 0.52f)) * sysRatio).coerceIn(0f, afterBass01)
         } else {
             afterBass01
         }
 
-        // Vocals stay synchronized and clear without bass masking or surging
         val beforeVocal01 = (rawVocalSignal * sysRatio).coerceIn(0f, 1f)
         val afterVocal01 = if (bassState.isEnabled) {
             val clarityPolish = if (bassState.smartVocalClarity) 1.08f else 1.0f
@@ -258,6 +255,7 @@ fun SpeakerScreen(
     onEnableVisualizer: () -> Unit = {},
     onToggleBass: (Boolean) -> Unit,
     onToggleGroundShaker: (Boolean) -> Unit = {},
+    onToggleWooferCore: (Boolean) -> Unit = {},
     onBassIntensityChange: (Int) -> Unit,
     onVolumeBoosterChange: (Int) -> Unit,
     onEnhancedGainChange: (Float) -> Unit,
@@ -293,7 +291,6 @@ fun SpeakerScreen(
         )
     }
 
-    // Ultra-smooth 55ms physical cone suspension damping
     val animBeforeBass by animateFloatAsState(
         targetValue = physics.beforeBass01,
         animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
@@ -323,21 +320,29 @@ fun SpeakerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Header & Mode Switcher
+        // 1. Open Header & Segmented Mode Selector
         item {
-            BassForgePanel(highlighted = physics.isLiveSignal && bassState.isEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
                         Text(
-                            text = "SPEAKER EXCURSION MONITOR",
+                            text = "SPEAKER MONITOR",
                             style = MaterialTheme.typography.headlineSmall,
                             color = TextPrimary,
                             modifier = Modifier.testTag("speaker_screen_title")
@@ -354,13 +359,13 @@ fun SpeakerScreen(
                                     else -> Icons.Rounded.Speaker
                                 },
                                 contentDescription = "Connected output speaker",
-                                tint = if (activeDevice.isBluetooth) CyanAccent else TextSecondary,
+                                tint = if (activeDevice.isBluetooth) SignalGreen else TextSecondary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = activeDevice.deviceName,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (activeDevice.isBluetooth) CyanAccent else TextSecondary,
+                                color = if (activeDevice.isBluetooth) TextPrimary else TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -370,8 +375,8 @@ fun SpeakerScreen(
                     ConsoleStatusPill(
                         text = when {
                             physics.isLiveSignal && bassState.isEnabled -> "LIVE • TUNED"
-                            physics.isLiveSignal -> "LIVE • BYPASSED"
-                            else -> "ARMED • IDLE"
+                            physics.isLiveSignal -> "LIVE • DRY"
+                            else -> "STANDBY"
                         },
                         color = when {
                             physics.isLiveSignal && bassState.isEnabled -> SignalGreen
@@ -383,13 +388,13 @@ fun SpeakerScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Current Song / Media Status Strip
+                // Signal source bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(5.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -401,29 +406,29 @@ fun SpeakerScreen(
                         Icon(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = "Playing song status",
-                            tint = if (physics.isLiveSignal) CyanAccent else TextMuted,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (physics.isLiveSignal) ElectricBlue else TextMuted,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
-                                calibrationState.isPlayingTone -> "Test Pulse Active • ${calibrationState.activeFreqHz.roundToInt()} Hz"
+                                calibrationState.isPlayingTone -> "Test Pulse • ${calibrationState.activeFreqHz.roundToInt()} Hz"
                                 externalMediaState.hasActiveSession && externalMediaState.isPlaying ->
                                     "${externalMediaState.title} • ${externalMediaState.appName}"
-                                externalMediaState.hasActiveSession ->
-                                    "${externalMediaState.title} (Paused)"
-                                else -> "Play any song or tap Test Pulse to see real-time movement"
+                                externalMediaState.hasActiveSession -> "${externalMediaState.title} (Paused)"
+                                else -> "Play audio or run Test Pulse for live excursion"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (physics.isLiveSignal) TextPrimary else TextSecondary,
+                            color = if (physics.isLiveSignal) TextPrimary else TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    ConsoleStatusPill(
-                        text = "VOL $sysVolPercent%",
-                        color = if (sysVolPercent > 0) ElectricBlueBright else SignalRed
+                    Text(
+                        text = "SYS $sysVolPercent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sysVolPercent > 0) TextSecondary else SignalRed
                     )
                 }
 
@@ -431,28 +436,33 @@ fun SpeakerScreen(
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = ElectricBlue.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(4.dp),
+                        color = ConsoleRecess,
+                        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("speaker_permission_button")
                     ) {
-                        Text(
-                            text = "Grant Audio Capture Permission to Animate Speaker Cones With External Music",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent,
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
+                        ) {
+                            Text(
+                                text = "Grant audio capture permission to animate speaker cones with external music",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber
+                            )
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(12.dp))
 
-                // Mode Switcher: Compare / After Tune / Before Tune
+                // Sharp segmented view tabs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     SpeakerViewMode.entries.forEach { mode ->
                         val selected = viewMode == mode
@@ -463,23 +473,34 @@ fun SpeakerScreen(
                         }
                         Surface(
                             onClick = { viewMode = mode },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) ElectricBlue.copy(alpha = 0.22f) else ConsoleRecess,
-                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) CyanAccent else CardBorder),
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (selected) ElevatedPanel else ConsoleRecess,
+                            border = BorderStroke(1.dp, if (selected) ElectricBlue else CardBorder),
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 44.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag(tag)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) CyanAccent else TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (selected) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .width(18.dp)
+                                                .height(2.dp)
+                                                .background(ElectricBlue)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -487,21 +508,21 @@ fun SpeakerScreen(
             }
         }
 
-        // 2. Real-Time Dual-Driver Speaker Cabinet Visualization
+        // 2. Dual-Driver Speaker Cabinet Bay
         item {
             BassForgePanel(highlighted = physics.isLiveSignal && bassState.isEnabled) {
                 ConsoleSectionHeader(
                     title = when (viewMode) {
-                        SpeakerViewMode.COMPARE -> "BEFORE VS AFTER BASS TUNE • DUAL CONES"
-                        SpeakerViewMode.AFTER -> "AFTER BASS TUNE • VOCAL & SUB DRIVERS"
-                        SpeakerViewMode.BEFORE -> "BEFORE BASS TUNE • RAW DRY SPEAKER"
+                        SpeakerViewMode.COMPARE -> "BEFORE VS AFTER • DUAL DRIVERS"
+                        SpeakerViewMode.AFTER -> "AFTER TUNE • SUB & VOCAL CONES"
+                        SpeakerViewMode.BEFORE -> "BEFORE TUNE • DRY REFERENCE"
                     },
-                    icon = Icons.Rounded.Speaker,
-                    iconTint = if (physics.isLiveSignal) CyanAccent else TextSecondary,
+                    iconTint = if (bassState.isEnabled) ElectricBlue else MetallicSilver,
                     trailing = {
-                        ConsoleStatusPill(
-                            text = if (bassState.isEnabled) "${bassState.centerHz.toInt()} Hz TUNE" else "BYPASSED",
-                            color = if (bassState.isEnabled) CyanAccent else TextMuted
+                        Text(
+                            text = if (bassState.isEnabled) "${bassState.centerHz.toInt()} Hz" else "BYPASSED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (bassState.isEnabled) ElectricBlueBright else TextMuted
                         )
                     }
                 )
@@ -514,8 +535,8 @@ fun SpeakerScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         SpeakerCabinetColumn(
-                            title = "BEFORE TUNE",
-                            subtitle = "Raw Dry Input",
+                            title = "BEFORE",
+                            subtitle = "Raw dry input",
                             bassDrive = animBeforeBass,
                             vocalDrive = animBeforeVocal,
                             wooferMm = physics.beforeWooferMm,
@@ -523,54 +544,44 @@ fun SpeakerScreen(
                             accentColor = MetallicSilver,
                             isTuned = false,
                             isSignalActive = physics.isLiveSignal,
-                            waveform = visualizerFrame.waveform,
                             modifier = Modifier.weight(1f)
                         )
                         SpeakerCabinetColumn(
-                            title = if (bassState.isEnabled) "AFTER BASS TUNE" else "BYPASSED (OFF)",
-                            subtitle = if (bassState.isEnabled) "${bassState.activeProfile.displayName} • Vol ${volumeState.volumeBoosterPercent}%" else "Same as Raw Dry",
+                            title = if (bassState.isEnabled) "AFTER TUNE" else "BYPASSED",
+                            subtitle = if (bassState.isEnabled) "${bassState.activeProfile.displayName} • ${volumeState.volumeBoosterPercent}%" else "Unprocessed",
                             bassDrive = animAfterBass,
                             vocalDrive = animAfterVocal,
                             wooferMm = physics.afterWooferMm,
                             vocalMm = physics.afterVocalMm,
-                            accentColor = if (bassState.isEnabled) CyanAccent else TextMuted,
+                            accentColor = if (bassState.isEnabled) ElectricBlue else TextMuted,
                             isTuned = bassState.isEnabled,
                             isSignalActive = physics.isLiveSignal,
-                            waveform = visualizerFrame.waveform,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 } else {
                     val showAfter = viewMode == SpeakerViewMode.AFTER
-                    val driveBass = if (showAfter) animAfterBass else animBeforeBass
-                    val driveVocal = if (showAfter) animAfterVocal else animBeforeVocal
-                    val wooferMm = if (showAfter) physics.afterWooferMm else physics.beforeWooferMm
-                    val vocalMm = if (showAfter) physics.afterVocalMm else physics.beforeVocalMm
-                    val accent = if (showAfter && bassState.isEnabled) CyanAccent else MetallicSilver
-
                     SpeakerCabinetColumn(
-                        title = if (showAfter) "AFTER BASS TUNE (ACTIVE)" else "BEFORE BASS TUNE (RAW)",
+                        title = if (showAfter) "AFTER BASS TUNE" else "BEFORE BASS TUNE",
                         subtitle = if (showAfter && bassState.isEnabled) {
-                            "${bassState.activeProfile.displayName} • ${bassState.centerHz.toInt()} Hz • Vol ${volumeState.volumeBoosterPercent}%"
+                            "${bassState.activeProfile.displayName} • ${bassState.centerHz.toInt()} Hz • ${volumeState.volumeBoosterPercent}%"
                         } else {
-                            "Un-tuned dry cone excursion at system volume $sysVolPercent%"
+                            "Un-tuned excursion at $sysVolPercent% system volume"
                         },
-                        bassDrive = driveBass,
-                        vocalDrive = driveVocal,
-                        wooferMm = wooferMm,
-                        vocalMm = vocalMm,
-                        accentColor = accent,
+                        bassDrive = if (showAfter) animAfterBass else animBeforeBass,
+                        vocalDrive = if (showAfter) animAfterVocal else animBeforeVocal,
+                        wooferMm = if (showAfter) physics.afterWooferMm else physics.beforeWooferMm,
+                        vocalMm = if (showAfter) physics.afterVocalMm else physics.beforeVocalMm,
+                        accentColor = if (showAfter && bassState.isEnabled) ElectricBlue else MetallicSilver,
                         isTuned = showAfter && bassState.isEnabled,
                         isSignalActive = physics.isLiveSignal,
-                        waveform = visualizerFrame.waveform,
-                        cabinetHeightDp = 292,
+                        cabinetHeightDp = 286,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Quick Calibration Pulse Test button inside Speaker Monitor
                 Button(
                     onClick = {
                         if (calibrationState.isPlayingTone) {
@@ -579,15 +590,14 @@ fun SpeakerScreen(
                             onPlayTestPulse(bassState.centerHz.coerceIn(40f, 100f))
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(5.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue.copy(alpha = 0.22f),
-                        contentColor = if (calibrationState.isPlayingTone) ObsidianBlack else CyanAccent
+                        containerColor = if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue,
+                        contentColor = ObsidianBlack
                     ),
-                    border = BorderStroke(1.dp, if (calibrationState.isPlayingTone) SignalAmber else ElectricBlue.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .testTag("speaker_test_pulse_button")
                 ) {
                     Icon(
@@ -600,45 +610,39 @@ fun SpeakerScreen(
                         text = if (calibrationState.isPlayingTone) {
                             "Stop Test Pulse (${calibrationState.activeFreqHz.roundToInt()} Hz)"
                         } else {
-                            "Test Speaker Movement (${bassState.centerHz.coerceIn(40f, 100f).toInt()} Hz Pulse)"
+                            "Test Cone Excursion (${bassState.centerHz.coerceIn(40f, 100f).toInt()} Hz Pulse)"
                         },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
         }
 
-        // 3. Before vs After Bass & Vocal Displacement Telemetry + Live Curve
+        // 3. Excursion Oscilloscope & Flush Telemetry Bar (Open Section)
         item {
-            BassForgePanel(modifier = Modifier.testTag("speaker_before_after_compare_card")) {
-                ConsoleSectionHeader(
-                    title = "VOCAL & BASS EXCURSION ANALYSIS",
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    iconTint = CyanAccent,
-                    trailing = {
-                        val liftPct = ((physics.bassLiftRatio - 1f) * 100f).roundToInt()
-                        ConsoleStatusPill(
-                            text = if (bassState.isEnabled) "+$liftPct% BASS DRIVE" else "0% LIFT",
-                            color = if (bassState.isEnabled) SignalGreen else TextMuted
-                        )
-                    }
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                // Real-time Before vs After Displacement Oscilloscope
+            val liftPct = ((physics.bassLiftRatio - 1f) * 100f).roundToInt()
+            StudioOpenSection(
+                title = "EXCURSION ANALYSIS",
+                accentColor = CyanGlow,
+                trailing = {
+                    ConsoleStatusPill(
+                        text = if (bassState.isEnabled) "+$liftPct% DRIVE" else "0% LIFT",
+                        color = if (bassState.isEnabled) SignalGreen else TextMuted
+                    )
+                },
+                modifier = Modifier.testTag("speaker_before_after_compare_card")
+            ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(92.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
                 ) {
                     val midY = size.height / 2f
                     drawLine(
-                        color = CardBorder.copy(alpha = 0.6f),
+                        color = CardBorder,
                         start = Offset(0f, midY),
                         end = Offset(size.width, midY),
                         strokeWidth = 1.dp.toPx()
@@ -647,7 +651,6 @@ fun SpeakerScreen(
                     val wave = visualizerFrame.waveform
                     val hasWave = wave.size > 4 && physics.isLiveSignal
 
-                    // Before Bass Tune trace (dashed muted silver)
                     val beforePath = Path()
                     val afterPath = Path()
                     val vocalPath = Path()
@@ -681,56 +684,64 @@ fun SpeakerScreen(
 
                     drawPath(
                         path = beforePath,
-                        color = MetallicSilver.copy(alpha = 0.55f),
+                        color = MetallicSilver.copy(alpha = 0.5f),
                         style = Stroke(
-                            width = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                            width = 1.25.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
                         )
                     )
                     drawPath(
                         path = vocalPath,
-                        color = SignalGreen.copy(alpha = 0.72f),
-                        style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                        color = SignalGreen.copy(alpha = 0.78f),
+                        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
                     )
                     drawPath(
                         path = afterPath,
-                        brush = Brush.horizontalGradient(listOf(ElectricBlue, CyanAccent, CyanGlow)),
-                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                        brush = Brush.horizontalGradient(listOf(ElectricBlue, CyanGlow, CyanAccent)),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     LegendDot("Before Tune", MetallicSilver)
-                    LegendDot("After Bass Tune", CyanAccent)
+                    LegendDot("After Bass Tune", ElectricBlue)
                     LegendDot("Vocal Driver", SignalGreen)
                 }
 
                 Spacer(Modifier.height(12.dp))
 
+                // Flush hairline-separated readout bar (replaces 3 nested mini-cards)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ConsoleRecess)
+                        .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ComparisonMetricTile(
-                        title = "WOOFER (BASS)",
+                    ComparisonReadoutCell(
+                        title = "WOOFER",
                         beforeVal = "${String.format("%.2f", physics.beforeWooferMm)} mm",
                         afterVal = "${String.format("%.2f", physics.afterWooferMm)} mm",
                         accent = ElectricBlueBright,
                         modifier = Modifier.weight(1f)
                     )
-                    ComparisonMetricTile(
-                        title = "VOCAL DRIVER",
+                    VerticalDivider(modifier = Modifier.height(42.dp), thickness = 1.dp, color = CardBorder)
+                    ComparisonReadoutCell(
+                        title = "VOCAL",
                         beforeVal = "${String.format("%.2f", physics.beforeVocalMm)} mm",
                         afterVal = "${String.format("%.2f", physics.afterVocalMm)} mm",
                         accent = SignalGreen,
                         modifier = Modifier.weight(1f)
                     )
-                    ComparisonMetricTile(
-                        title = "VOLUME DRIVE",
+                    VerticalDivider(modifier = Modifier.height(42.dp), thickness = 1.dp, color = CardBorder)
+                    ComparisonReadoutCell(
+                        title = "DRIVE",
                         beforeVal = "Sys $sysVolPercent%",
                         afterVal = "x${String.format("%.2f", physics.volumeScale)}",
                         accent = CyanAccent,
@@ -740,168 +751,165 @@ fun SpeakerScreen(
             }
         }
 
-        // 4. Interactive Live Bass & Volume Controls right on the Speaker Tab
+        // 4. Live Cone Drive & Voicing Tuner (Open Section)
         item {
             val powerColor by animateColorAsState(
-                targetValue = if (bassState.isEnabled) CyanAccent else TextMuted,
-                animationSpec = tween(200),
+                targetValue = if (bassState.isEnabled) ElectricBlue else TextMuted,
+                animationSpec = tween(160),
                 label = "speakerPowerColor"
             )
-            BassForgePanel(modifier = Modifier.testTag("speaker_volume_impact_card")) {
-                ConsoleSectionHeader(
-                    title = "REAL-TIME CONE DRIVE & VOLUME TUNER",
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    iconTint = powerColor,
-                    trailing = {
-                        Surface(
-                            onClick = { onToggleBass(!bassState.isEnabled) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (bassState.isEnabled) ElectricBlue else ConsoleRecess,
-                            border = BorderStroke(1.dp, if (bassState.isEnabled) CyanAccent else CardBorder),
-                            modifier = Modifier.testTag("speaker_engine_toggle")
+            StudioOpenSection(
+                title = "CONE DRIVE TUNER",
+                subtitle = "Real-time excursion & voicing switches",
+                accentColor = powerColor,
+                trailing = {
+                    Surface(
+                        onClick = { onToggleBass(!bassState.isEnabled) },
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (bassState.isEnabled) ElectricBlue else ElevatedPanel,
+                        border = BorderStroke(1.dp, if (bassState.isEnabled) ElectricBlue else SilverBorder),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
+                            .testTag("speaker_engine_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PowerSettingsNew,
-                                    contentDescription = "Toggle Bass Engine",
-                                    tint = if (bassState.isEnabled) ObsidianBlack else TextSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (bassState.isEnabled) "ON" else "OFF",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (bassState.isEnabled) ObsidianBlack else TextSecondary
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = "Toggle Bass Engine",
+                                tint = if (bassState.isEnabled) ObsidianBlack else TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (bassState.isEnabled) "ON" else "OFF",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (bassState.isEnabled) ObsidianBlack else TextPrimary
+                            )
                         }
                     }
-                )
+                },
+                modifier = Modifier.testTag("speaker_volume_impact_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioKeycapToggle(
+                        label = "Ground Shaker",
+                        subLabel = "48 Hz cushion",
+                        selected = bassState.groundShakerMode,
+                        onClick = { onToggleGroundShaker(!bassState.groundShakerMode) },
+                        ledColor = ElectricBlue,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("speaker_ground_shaker_toggle")
+                    )
+                    StudioKeycapToggle(
+                        label = "WooferCore 3-Way",
+                        subLabel = "Throw ${bassState.wooferProjectionPercent}%",
+                        selected = bassState.wooferCoreEnabled,
+                        onClick = { onToggleWooferCore(!bassState.wooferCoreEnabled) },
+                        ledColor = SignalGreen,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("speaker_woofer_core_toggle")
+                    )
+                }
 
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Adjust bass drive or volume smoothly here and watch how speaker excursion changes with zero Bluetooth scratches.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
 
-                Surface(
-                    onClick = { onToggleGroundShaker(!bassState.groundShakerMode) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (bassState.groundShakerMode && bassState.isEnabled) ElectricBlue.copy(alpha = 0.22f) else ConsoleRecess,
-                    border = BorderStroke(
-                        if (bassState.groundShakerMode && bassState.isEnabled) 1.5.dp else 1.dp,
-                        if (bassState.groundShakerMode && bassState.isEnabled) CyanAccent else CardBorder
-                    ),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
-                        .testTag("speaker_ground_shaker_toggle")
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ConsoleRecess)
+                        .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "Ground Shaker Mode",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (bassState.groundShakerMode) CyanAccent else TextPrimary
-                            )
-                            Text(
-                                text = "Smooth soft deep 48 Hz sub-bass cushion for Bluetooth speakers",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        ConsoleStatusPill(
-                            text = if (bassState.groundShakerMode) "ON" else "OFF",
-                            color = if (bassState.groundShakerMode) CyanAccent else TextMuted
+                        Text("BASS TUNE INTENSITY", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                        Text(
+                            text = if (bassState.isEnabled) "${bassState.intensityPercent}%" else "BYPASSED",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = powerColor
                         )
                     }
-                }
-                Spacer(Modifier.height(12.dp))
+                    Slider(
+                        value = bassState.intensityPercent.toFloat(),
+                        onValueChange = { onBassIntensityChange(it.roundToInt()) },
+                        valueRange = 0f..100f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (bassState.isEnabled) TextPrimary else TextMuted,
+                            activeTrackColor = powerColor,
+                            inactiveTrackColor = ElevatedPanel
+                        ),
+                        modifier = Modifier.testTag("speaker_quick_bass_slider")
+                    )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Bass Tune Intensity", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                    Text(
-                        text = if (bassState.isEnabled) "${bassState.intensityPercent}%" else "BYPASSED",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = powerColor
+                    HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("VOLUME BOOSTER", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                        Text(
+                            text = "${volumeState.volumeBoosterPercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (volumeState.volumeBoosterPercent > 100 && bassState.isEnabled) CyanGlow else TextSecondary
+                        )
+                    }
+                    Slider(
+                        value = volumeState.volumeBoosterPercent.toFloat(),
+                        onValueChange = { onVolumeBoosterChange(it.roundToInt()) },
+                        valueRange = 0f..200f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = CyanGlow,
+                            activeTrackColor = CyanGlow,
+                            inactiveTrackColor = ElevatedPanel
+                        ),
+                        modifier = Modifier.testTag("speaker_quick_volume_slider")
+                    )
+
+                    HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("VOLUME ENHANCER", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                        Text(
+                            text = "+${String.format("%.1f", volumeState.enhancedGainDb)} dB",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ElectricBlueBright
+                        )
+                    }
+                    Slider(
+                        value = volumeState.enhancedGainDb,
+                        onValueChange = onEnhancedGainChange,
+                        valueRange = 0f..24f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = TextPrimary,
+                            activeTrackColor = ElectricBlue,
+                            inactiveTrackColor = ElevatedPanel
+                        ),
+                        modifier = Modifier.testTag("speaker_quick_enhancer_slider")
                     )
                 }
-                Slider(
-                    value = bassState.intensityPercent.toFloat(),
-                    onValueChange = { onBassIntensityChange(it.roundToInt()) },
-                    valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = powerColor,
-                        activeTrackColor = ElectricBlue,
-                        inactiveTrackColor = ConsoleRecess
-                    ),
-                    modifier = Modifier.testTag("speaker_quick_bass_slider")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Volume Booster (0–200%)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                    Text(
-                        text = "${volumeState.volumeBoosterPercent}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (volumeState.volumeBoosterPercent > 100 && bassState.isEnabled) CyanAccent else TextSecondary
-                    )
-                }
-                Slider(
-                    value = volumeState.volumeBoosterPercent.toFloat(),
-                    onValueChange = { onVolumeBoosterChange(it.roundToInt()) },
-                    valueRange = 0f..200f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = CyanAccent,
-                        activeTrackColor = CyanAccent,
-                        inactiveTrackColor = ConsoleRecess
-                    ),
-                    modifier = Modifier.testTag("speaker_quick_volume_slider")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Volume Enhancer (+dB)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                    Text(
-                        text = "+${String.format("%.1f", volumeState.enhancedGainDb)} dB",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ElectricBlueBright
-                    )
-                }
-                Slider(
-                    value = volumeState.enhancedGainDb,
-                    onValueChange = onEnhancedGainChange,
-                    valueRange = 0f..24f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = ElectricBlueBright,
-                        activeTrackColor = ElectricBlue,
-                        inactiveTrackColor = ConsoleRecess
-                    ),
-                    modifier = Modifier.testTag("speaker_quick_enhancer_slider")
-                )
             }
         }
+
+        item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
@@ -916,18 +924,17 @@ private fun SpeakerCabinetColumn(
     accentColor: Color,
     isTuned: Boolean,
     isSignalActive: Boolean,
-    waveform: List<Float>,
-    cabinetHeightDp: Int = 250,
+    cabinetHeightDp: Int = 248,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(ConsoleRecess)
             .border(
-                width = if (isTuned && isSignalActive) 1.5.dp else 1.dp,
-                color = if (isTuned && isSignalActive) accentColor.copy(alpha = 0.7f) else CardBorder,
-                shape = RoundedCornerShape(14.dp)
+                width = 1.dp,
+                color = if (isTuned && isSignalActive) accentColor.copy(alpha = 0.65f) else CardBorder,
+                shape = RoundedCornerShape(6.dp)
             )
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -953,16 +960,16 @@ private fun SpeakerCabinetColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(cabinetHeightDp.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ElevatedPanel.copy(alpha = 0.85f),
+                            ElevatedPanel.copy(alpha = 0.65f),
                             ObsidianBlack
                         )
                     )
                 )
-                .border(1.dp, SilverBorder.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .border(1.dp, SilverBorder.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
                 .testTag("speaker_cabinet_canvas")
         ) {
             drawSpeakerEnclosure(
@@ -970,8 +977,7 @@ private fun SpeakerCabinetColumn(
                 vocalDrive = vocalDrive,
                 accentColor = accentColor,
                 isTuned = isTuned,
-                isSignalActive = isSignalActive,
-                waveform = waveform
+                isSignalActive = isSignalActive
             )
         }
 
@@ -981,12 +987,12 @@ private fun SpeakerCabinetColumn(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Bass ${String.format("%.1f", wooferMm)}mm",
+                text = "SUB ${String.format("%.1f", wooferMm)}mm",
                 style = MaterialTheme.typography.labelSmall,
                 color = accentColor
             )
             Text(
-                text = "Vocal ${String.format("%.1f", vocalMm)}mm",
+                text = "VOC ${String.format("%.1f", vocalMm)}mm",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isSignalActive) SignalGreen else TextMuted
             )
@@ -999,14 +1005,13 @@ private fun DrawScope.drawSpeakerEnclosure(
     vocalDrive: Float,
     accentColor: Color,
     isTuned: Boolean,
-    isSignalActive: Boolean,
-    waveform: List<Float>
+    isSignalActive: Boolean
 ) {
     val w = size.width
     val h = size.height
     val cx = w / 2f
 
-    // Brushed metal cabinet bolts
+    // Brushed aluminum cabinet hex fasteners
     val boltInset = 10.dp.toPx()
     listOf(
         Offset(boltInset, boltInset),
@@ -1014,48 +1019,37 @@ private fun DrawScope.drawSpeakerEnclosure(
         Offset(boltInset, h - boltInset),
         Offset(w - boltInset, h - boltInset)
     ).forEach { pos ->
-        drawCircle(color = MetallicSilver.copy(alpha = 0.45f), radius = 2.2.dp.toPx(), center = pos)
+        drawCircle(color = MetallicSilver.copy(alpha = 0.45f), radius = 2.dp.toPx(), center = pos)
     }
 
-    // 1. Upper Vocal / Midrange Driver + Tweeter
+    // Upper vocal / tweeter driver
     val vocalCenter = Offset(cx, h * 0.25f)
     val baseVocalR = minOf(w * 0.20f, h * 0.145f)
     val vocalExcursionPx = vocalDrive * (baseVocalR * 0.18f)
-    val vocalColor = if (isSignalActive) SignalGreen else MetallicSilver.copy(alpha = 0.6f)
+    val vocalColor = if (isSignalActive) SignalGreen else MetallicSilver.copy(alpha = 0.55f)
 
-    // Vocal acoustic sound pressure rings
     if (isSignalActive && vocalDrive > 0.03f) {
         drawCircle(
-            color = vocalColor.copy(alpha = (vocalDrive * 0.35f).coerceIn(0.05f, 0.40f)),
-            radius = baseVocalR + 5.dp.toPx() + vocalExcursionPx * 1.6f,
+            color = vocalColor.copy(alpha = (vocalDrive * 0.34f).coerceIn(0.05f, 0.38f)),
+            radius = baseVocalR + 5.dp.toPx() + vocalExcursionPx * 1.4f,
             center = vocalCenter,
-            style = Stroke(width = 1.4.dp.toPx())
+            style = Stroke(width = 1.2.dp.toPx())
         )
     }
 
-    // Vocal chassis ring
+    drawCircle(color = ConsoleRecess, radius = baseVocalR + 4.dp.toPx(), center = vocalCenter)
     drawCircle(
-        color = ConsoleRecess,
-        radius = baseVocalR + 4.dp.toPx(),
-        center = vocalCenter
-    )
-    drawCircle(
-        color = SilverBorder.copy(alpha = 0.6f),
+        color = SilverBorder.copy(alpha = 0.7f),
         radius = baseVocalR + 4.dp.toPx(),
         center = vocalCenter,
-        style = Stroke(width = 1.5.dp.toPx())
+        style = Stroke(width = 1.4.dp.toPx())
     )
 
-    // Moving vocal diaphragm cone (breathes & shifts slightly forward with voice)
-    val animatedVocalRadius = baseVocalR + vocalExcursionPx * 0.55f
+    val animatedVocalRadius = baseVocalR + vocalExcursionPx * 0.52f
     val vocalConeCenter = Offset(cx, vocalCenter.y - vocalExcursionPx * 0.35f)
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(
-                ElevatedPanel,
-                ConsoleRecess,
-                vocalColor.copy(alpha = 0.25f)
-            ),
+            colors = listOf(ElevatedPanel, ConsoleRecess, ObsidianBlack),
             center = vocalConeCenter,
             radius = animatedVocalRadius
         ),
@@ -1063,86 +1057,52 @@ private fun DrawScope.drawSpeakerEnclosure(
         center = vocalConeCenter
     )
     drawCircle(
-        color = vocalColor.copy(alpha = if (isSignalActive) 0.78f else 0.35f),
+        color = vocalColor.copy(alpha = if (isSignalActive) 0.78f else 0.32f),
         radius = animatedVocalRadius,
         center = vocalConeCenter,
-        style = Stroke(width = 2.dp.toPx())
+        style = Stroke(width = 1.8.dp.toPx())
     )
-    // Vocal silk dome dust cap
     drawCircle(
-        color = if (isSignalActive) vocalColor.copy(alpha = 0.85f) else MetallicSilver.copy(alpha = 0.45f),
-        radius = baseVocalR * 0.36f + vocalExcursionPx * 0.4f,
+        color = if (isSignalActive) vocalColor.copy(alpha = 0.85f) else MetallicSilver.copy(alpha = 0.4f),
+        radius = baseVocalR * 0.34f + vocalExcursionPx * 0.38f,
         center = vocalConeCenter
     )
 
-    // Tiny "VOCAL" indicator arc at base of tweeter
-    drawArc(
-        color = vocalColor.copy(alpha = 0.45f),
-        startAngle = 210f,
-        sweepAngle = 120f,
-        useCenter = false,
-        topLeft = Offset(cx - baseVocalR * 1.2f, vocalCenter.y - baseVocalR * 1.2f),
-        size = Size(baseVocalR * 2.4f, baseVocalR * 2.4f),
-        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-    )
-
-    // 2. Lower Main Subwoofer / Bass Cone
-    val wooferCenter = Offset(cx, h * 0.67f)
-    val baseWooferR = minOf(w * 0.36f, h * 0.26f)
+    // Lower subwoofer cone
+    val wooferCenter = Offset(cx, h * 0.66f)
+    val baseWooferR = minOf(w * 0.36f, h * 0.25f)
     val excursionPx = bassDrive * (baseWooferR * 0.24f)
 
-    // Outer sub-bass pressure waves (expand outward smoothly as woofer pumps)
     if (isSignalActive && bassDrive > 0.04f) {
-        val waveRadius1 = baseWooferR + 8.dp.toPx() + excursionPx * 1.4f
-        val waveRadius2 = baseWooferR + 14.dp.toPx() + excursionPx * 2.2f
         drawCircle(
-            color = accentColor.copy(alpha = (bassDrive * 0.45f).coerceIn(0.08f, 0.50f)),
-            radius = waveRadius1,
+            color = accentColor.copy(alpha = (bassDrive * 0.42f).coerceIn(0.08f, 0.46f)),
+            radius = baseWooferR + 8.dp.toPx() + excursionPx * 1.3f,
             center = wooferCenter,
-            style = Stroke(width = 2.dp.toPx())
+            style = Stroke(width = 1.6.dp.toPx())
         )
-        if (isTuned && bassDrive > 0.25f) {
-            drawCircle(
-                color = ElectricBlue.copy(alpha = (bassDrive * 0.28f).coerceIn(0.04f, 0.32f)),
-                radius = waveRadius2,
-                center = wooferCenter,
-                style = Stroke(width = 1.3.dp.toPx())
-            )
-        }
     }
 
-    // Subwoofer rubber surround bezel (stationary outer basket)
+    drawCircle(color = ObsidianBlack, radius = baseWooferR + 6.dp.toPx(), center = wooferCenter)
     drawCircle(
-        color = ObsidianBlack,
-        radius = baseWooferR + 6.dp.toPx(),
-        center = wooferCenter
-    )
-    drawCircle(
-        color = if (isTuned) accentColor.copy(alpha = 0.55f) else SilverBorder.copy(alpha = 0.5f),
+        color = if (isTuned) accentColor.copy(alpha = 0.6f) else SilverBorder.copy(alpha = 0.55f),
         radius = baseWooferR + 6.dp.toPx(),
         center = wooferCenter,
-        style = Stroke(width = 2.dp.toPx())
+        style = Stroke(width = 1.8.dp.toPx())
     )
 
-    // Dynamic rubber surround flex ring
-    val surroundRadius = baseWooferR + excursionPx * 0.32f
+    val surroundRadius = baseWooferR + excursionPx * 0.30f
     drawCircle(
         color = ConsoleRecess,
         radius = surroundRadius,
         center = wooferCenter,
-        style = Stroke(width = (7.dp.toPx() + excursionPx * 0.25f))
+        style = Stroke(width = (7.dp.toPx() + excursionPx * 0.22f))
     )
 
-    // Moving woofer cone + axial depth offset (cone physically pushes outward toward listener)
     val coneCenter = Offset(cx, wooferCenter.y - excursionPx * 0.42f)
-    val coneRadius = (baseWooferR * 0.84f) + excursionPx * 0.65f
+    val coneRadius = (baseWooferR * 0.84f) + excursionPx * 0.62f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(
-                ElevatedPanel.copy(alpha = 0.95f),
-                DeepSlate,
-                ObsidianBlack
-            ),
+            colors = listOf(ElevatedPanel, DeepSlate, ObsidianBlack),
             center = coneCenter,
             radius = coneRadius
         ),
@@ -1150,57 +1110,49 @@ private fun DrawScope.drawSpeakerEnclosure(
         center = coneCenter
     )
 
-    // Concentric molded cone ribs showing physical movement depth
     listOf(0.76f, 0.56f).forEach { ribFrac ->
         drawCircle(
-            color = accentColor.copy(alpha = if (isSignalActive) (0.20f + bassDrive * 0.45f) else 0.14f),
+            color = accentColor.copy(alpha = if (isSignalActive) (0.20f + bassDrive * 0.40f) else 0.14f),
             radius = coneRadius * ribFrac,
             center = coneCenter,
-            style = Stroke(width = 1.2.dp.toPx())
+            style = Stroke(width = 1.dp.toPx())
         )
     }
 
-    // Glowing Voice-Coil Ring around dust cap
-    val dustCapRadius = baseWooferR * 0.34f + excursionPx * 0.45f
+    val dustCapRadius = baseWooferR * 0.34f + excursionPx * 0.42f
     drawCircle(
         color = if (isSignalActive) accentColor.copy(alpha = (0.35f + bassDrive * 0.65f).coerceIn(0f, 1f)) else CardBorder,
-        radius = dustCapRadius + 2.5.dp.toPx(),
+        radius = dustCapRadius + 2.dp.toPx(),
         center = coneCenter,
-        style = Stroke(width = 2.5.dp.toPx())
+        style = Stroke(width = 2.dp.toPx())
     )
-
-    // Metallic Dust Cap
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(
-                MetallicSilver.copy(alpha = 0.45f),
-                ElevatedPanel,
-                ObsidianBlack
-            ),
-            center = Offset(coneCenter.x - dustCapRadius * 0.22f, coneCenter.y - dustCapRadius * 0.22f),
+            colors = listOf(MetallicSilver.copy(alpha = 0.4f), ElevatedPanel, ObsidianBlack),
+            center = Offset(coneCenter.x - dustCapRadius * 0.2f, coneCenter.y - dustCapRadius * 0.2f),
             radius = dustCapRadius
         ),
         radius = dustCapRadius,
         center = coneCenter
     )
 
-    // Bass-port slot at very bottom showing tuned airflow pulse
+    // Reflex bass port slot
     val portWidth = w * 0.44f
-    val portHeight = 5.dp.toPx()
+    val portHeight = 4.dp.toPx()
     val portTop = h - 12.dp.toPx()
     drawRoundRect(
         color = ObsidianBlack,
         topLeft = Offset(cx - portWidth / 2f, portTop),
         size = Size(portWidth, portHeight),
-        cornerRadius = CornerRadius(3f, 3f)
+        cornerRadius = CornerRadius(2f, 2f)
     )
     if (isSignalActive && bassDrive > 0.05f) {
         val pulseW = portWidth * bassDrive.coerceIn(0.08f, 1f)
         drawRoundRect(
-            color = accentColor.copy(alpha = 0.78f),
+            color = accentColor.copy(alpha = 0.85f),
             topLeft = Offset(cx - pulseW / 2f, portTop),
             size = Size(pulseW, portHeight),
-            cornerRadius = CornerRadius(3f, 3f)
+            cornerRadius = CornerRadius(2f, 2f)
         )
     }
 }
@@ -1210,7 +1162,7 @@ private fun LegendDot(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(6.dp)
                 .clip(CircleShape)
                 .background(color)
         )
@@ -1220,7 +1172,7 @@ private fun LegendDot(label: String, color: Color) {
 }
 
 @Composable
-private fun ComparisonMetricTile(
+private fun ComparisonReadoutCell(
     title: String,
     beforeVal: String,
     afterVal: String,
@@ -1228,34 +1180,28 @@ private fun ComparisonMetricTile(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(ConsoleRecess)
-            .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
-            .padding(horizontal = 9.dp, vertical = 8.dp)
+        modifier = modifier.padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
-            text = "Before: $beforeVal",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "After: $afterVal",
-            style = MaterialTheme.typography.labelMedium,
+            text = afterVal,
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = accent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1
+        )
+        Text(
+            text = "Dry $beforeVal",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+            maxLines = 1
         )
     }
 }

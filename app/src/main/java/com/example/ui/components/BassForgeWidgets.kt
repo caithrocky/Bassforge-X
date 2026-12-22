@@ -8,13 +8,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,16 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -57,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.model.BassFrequencyBand
 import com.example.domain.model.ProtectionTelemetry
 import com.example.domain.model.VisualizerFrame
 import com.example.domain.model.VisualizerSource
@@ -85,6 +89,10 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Machined studio rack plate — crisp 8.dp architectural corners, quiet hairline border,
+ * and subtle top metallic sheen. Reserved for key functional modules so screens breathe.
+ */
 @Composable
 fun BassForgePanel(
     modifier: Modifier = Modifier,
@@ -93,52 +101,110 @@ fun BassForgePanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val targetBorder = when {
-        accentBorderColor != null -> accentBorderColor.copy(alpha = 0.7f)
-        highlighted -> ElectricBlue.copy(alpha = 0.62f)
+        accentBorderColor != null -> accentBorderColor.copy(alpha = 0.65f)
+        highlighted -> ElectricBlue.copy(alpha = 0.55f)
         else -> CardBorder
     }
     val borderColor by animateColorAsState(
         targetValue = targetBorder,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "panelBorder"
     )
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 760.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(8.dp),
         color = DeepSlate,
         border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 2.dp
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            ElevatedPanel.copy(alpha = 0.76f),
-                            DeepSlate
-                        )
-                    )
-                )
                 .drawBehind {
-                    // Subtle metallic hardware bevel along top edge
+                    // Subtle brushed titanium top bevel
                     drawLine(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                Color.Transparent,
-                                MetallicSilver.copy(alpha = 0.14f),
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(16.dp.toPx(), 0.5.dp.toPx()),
-                        end = Offset(size.width - 16.dp.toPx(), 0.5.dp.toPx()),
+                        color = MetallicSilver.copy(alpha = if (highlighted) 0.16f else 0.08f),
+                        start = Offset(10.dp.toPx(), 0.5.dp.toPx()),
+                        end = Offset(size.width - 10.dp.toPx(), 0.5.dp.toPx()),
                         strokeWidth = 1.dp.toPx()
                     )
+                    if (accentBorderColor != null) {
+                        drawRect(
+                            color = accentBorderColor,
+                            topLeft = Offset.Zero,
+                            size = Size(3.dp.toPx(), size.height)
+                        )
+                    }
                 }
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             content = content
         )
+    }
+}
+
+/**
+ * Open architectural section heading with a small signal accent notch and quiet hairline rule.
+ * Used directly on the matte carbon canvas to avoid wrapping every section in redundant cards.
+ */
+@Composable
+fun StudioOpenSection(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    accentColor: Color = ElectricBlue,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 760.dp)
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = CardBorder)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .background(accentColor, RoundedCornerShape(1.dp))
+                )
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(10.dp))
+                trailing()
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        content()
     }
 }
 
@@ -159,22 +225,21 @@ fun ConsoleSectionHeader(
             modifier = Modifier.weight(1f)
         ) {
             if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+            } else {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ConsoleRecess)
-                        .border(1.dp, CardBorder, RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
+                        .width(3.dp)
+                        .height(13.dp)
+                        .background(iconTint, RoundedCornerShape(1.dp))
+                )
+                Spacer(Modifier.width(8.dp))
             }
             Text(
                 text = title,
@@ -191,6 +256,10 @@ fun ConsoleSectionHeader(
     }
 }
 
+/**
+ * Restrained studio LED readout — tiny indicator dot + tabular IBM Plex Mono label,
+ * without noisy bordered badge boxes competing across the screen.
+ */
 @Composable
 fun ConsoleStatusPill(
     text: String,
@@ -199,26 +268,102 @@ fun ConsoleStatusPill(
 ) {
     val animColor by animateColorAsState(
         targetValue = color,
-        animationSpec = tween(durationMillis = 180),
-        label = "pillColor"
+        animationSpec = tween(durationMillis = 160),
+        label = "ledColor"
     )
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = ConsoleRecess,
-        border = BorderStroke(1.dp, animColor.copy(alpha = 0.45f)),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
     ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(animColor)
+        )
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = animColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Machined studio toggle keycap with a crisp top LED indicator dot (inspired by tactile hardware switches).
+ */
+@Composable
+fun StudioKeycapToggle(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subLabel: String? = null,
+    ledColor: Color = ElectricBlue
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) ElevatedPanel else ConsoleRecess,
+        animationSpec = tween(durationMillis = 140),
+        label = "keyBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) ledColor.copy(alpha = 0.72f) else CardBorder,
+        animationSpec = tween(durationMillis = 140),
+        label = "keyBorder"
+    )
+    val dotColor by animateColorAsState(
+        targetValue = if (selected) ledColor else TextMuted.copy(alpha = 0.35f),
+        animationSpec = tween(durationMillis = 140),
+        label = "keyLed"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(5.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.defaultMinSize(minHeight = 48.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) TextPrimary else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subLabel.isNullOrBlank()) {
+                    Text(
+                        text = subLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MetallicSilver else TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+    }
+}
+
+/**
+ * Tactile anodized-aluminum rotary attenuator knob rendered directly on the console canvas.
+ */
 @Composable
 fun RotaryBassDial(
     intensityPercent: Int,
@@ -228,13 +373,13 @@ fun RotaryBassDial(
     modifier: Modifier = Modifier
 ) {
     val animatedSweep by animateFloatAsState(
-        targetValue = (intensityPercent / 100f) * 260f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        targetValue = (intensityPercent / 100f) * 270f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "dialSweep"
     )
     val animatedGain by animateFloatAsState(
         targetValue = if (enabled) estimatedGainDb else 0f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "dialGain"
     )
 
@@ -244,7 +389,7 @@ fun RotaryBassDial(
     ) {
         Box(
             modifier = Modifier
-                .size(196.dp)
+                .size(214.dp)
                 .semantics {
                     contentDescription = "Bass intensity dial, $intensityPercent percent, ${if (enabled) "active" else "bypassed"}"
                 }
@@ -257,105 +402,116 @@ fun RotaryBassDial(
                         val dy = change.position.y - cy
                         var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
                         angle = (angle + 360f) % 360f
-                        val adjusted = if (angle < 100f) angle + 360f else angle
-                        val norm = ((adjusted - 140f) / 260f).coerceIn(0f, 1f)
+                        val adjusted = if (angle < 90f) angle + 360f else angle
+                        val norm = ((adjusted - 135f) / 270f).coerceIn(0f, 1f)
                         onIntensityChange((norm * 100f).roundToInt())
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(184.dp)) {
-                val strokeWidth = 12.dp.toPx()
-                val ringInset = 18.dp.toPx()
-                val arcSize = Size(size.width - ringInset * 2f, size.height - ringInset * 2f)
-                val topLeft = Offset(ringInset, ringInset)
+            Canvas(modifier = Modifier.size(204.dp)) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val outerRadius = size.width / 2f - 2.dp.toPx()
+                val outerR = size.width / 2f - 4.dp.toPx()
+                val arcInset = 21.dp.toPx()
+                val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
+                val arcTopLeft = Offset(arcInset, arcInset)
+                val knobR = outerR - 30.dp.toPx()
 
-                // Recessed studio dial backdrop
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(ElevatedPanel.copy(alpha = 0.55f), ConsoleRecess)
-                    ),
-                    radius = outerRadius - 22.dp.toPx(),
-                    center = center
-                )
-                drawCircle(
-                    color = if (enabled) SilverBorder.copy(alpha = 0.55f) else CardBorder.copy(alpha = 0.45f),
-                    radius = outerRadius - 22.dp.toPx(),
-                    center = center,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-
-                // Calibrated precision ticks (26 steps, major ticks every 5 steps)
-                for (i in 0..26) {
-                    val deg = 140f + i * 10f
+                // Fine precision bezel graduations (27 ticks)
+                for (i in 0..27) {
+                    val deg = 135f + i * 10f
                     val rad = deg * (PI / 180.0)
-                    val isMajor = i % 5 == 0 || i == 26
-                    val activeTick = (i / 26f) <= (intensityPercent / 100f) && enabled
-                    val inner = outerRadius - if (isMajor) 12.dp.toPx() else 8.dp.toPx()
-                    val outer = outerRadius - 3.dp.toPx()
+                    val isMajor = i % 9 == 0 || i == 27
+                    val isMid = i % 3 == 0 && !isMajor
+                    val lit = (i / 27f) <= (intensityPercent / 100f) && enabled
+                    val inner = outerR - when {
+                        isMajor -> 12.dp.toPx()
+                        isMid -> 8.dp.toPx()
+                        else -> 5.5.dp.toPx()
+                    }
                     drawLine(
                         color = when {
-                            activeTick -> CyanAccent
-                            isMajor -> MetallicSilver.copy(alpha = 0.45f)
-                            else -> TextMuted.copy(alpha = 0.30f)
+                            lit && isMajor -> ElectricBlueBright
+                            lit -> ElectricBlue.copy(alpha = 0.85f)
+                            isMajor -> MetallicSilver.copy(alpha = 0.55f)
+                            else -> TextMuted.copy(alpha = 0.35f)
                         },
                         start = Offset(
                             center.x + (inner * cos(rad)).toFloat(),
                             center.y + (inner * sin(rad)).toFloat()
                         ),
                         end = Offset(
-                            center.x + (outer * cos(rad)).toFloat(),
-                            center.y + (outer * sin(rad)).toFloat()
+                            center.x + (outerR * cos(rad)).toFloat(),
+                            center.y + (outerR * sin(rad)).toFloat()
                         ),
-                        strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx(),
-                        cap = StrokeCap.Round
+                        strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
+                        cap = StrokeCap.Butt
                     )
                 }
 
-                // Track arc
+                // Recessed indicator track
                 drawArc(
                     color = ConsoleRecess,
-                    startAngle = 140f,
-                    sweepAngle = 260f,
+                    startAngle = 135f,
+                    sweepAngle = 270f,
                     useCenter = false,
-                    topLeft = topLeft,
+                    topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Butt)
                 )
 
-                // Active precision arc
+                // Active signal copper arc
                 if (animatedSweep > 0.5f) {
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            if (enabled) {
-                                listOf(ElectricBlueDim, ElectricBlue, CyanAccent, ElectricBlueBright)
-                            } else {
-                                listOf(CardBorder, TextMuted.copy(alpha = 0.45f), CardBorder)
-                            }
-                        ),
-                        startAngle = 140f,
+                        color = if (enabled) ElectricBlue else TextMuted.copy(alpha = 0.35f),
+                        startAngle = 135f,
                         sweepAngle = animatedSweep,
                         useCenter = false,
-                        topLeft = topLeft,
+                        topLeft = arcTopLeft,
                         size = arcSize,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
-
-                    // Precision tip marker dot
-                    val tipRad = (140f + animatedSweep) * (PI / 180.0)
-                    val arcRadius = arcSize.width / 2f
-                    val tipOffset = Offset(
-                        center.x + (arcRadius * cos(tipRad)).toFloat(),
-                        center.y + (arcRadius * sin(tipRad)).toFloat()
-                    )
-                    drawCircle(
-                        color = if (enabled) TextPrimary else TextMuted,
-                        radius = 4.dp.toPx(),
-                        center = tipOffset
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Butt)
                     )
                 }
+
+                // Machined anodized knob body
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        listOf(Color(0xFF26262C), Color(0xFF141417))
+                    ),
+                    radius = knobR,
+                    center = center
+                )
+                drawCircle(
+                    color = SilverBorder.copy(alpha = 0.55f),
+                    radius = knobR,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                // Inner chamfer ring
+                drawCircle(
+                    color = ObsidianBlack.copy(alpha = 0.85f),
+                    radius = knobR - 5.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                // Physical engraved pointer notch rotating with dial
+                val ptrRad = (135f + animatedSweep) * (PI / 180.0)
+                val ptrInner = knobR - 18.dp.toPx()
+                val ptrOuter = knobR - 6.dp.toPx()
+                drawLine(
+                    color = if (enabled) ElectricBlueBright else TextMuted,
+                    start = Offset(
+                        center.x + (ptrInner * cos(ptrRad)).toFloat(),
+                        center.y + (ptrInner * sin(ptrRad)).toFloat()
+                    ),
+                    end = Offset(
+                        center.x + (ptrOuter * cos(ptrRad)).toFloat(),
+                        center.y + (ptrOuter * sin(ptrRad)).toFloat()
+                    ),
+                    strokeWidth = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -364,30 +520,30 @@ fun RotaryBassDial(
                     style = MaterialTheme.typography.displaySmall,
                     color = if (enabled) TextPrimary else TextMuted
                 )
-                Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (enabled) {
-                        "+${String.format("%.1f", animatedGain)} dB SHELF"
+                        "+${String.format("%.1f", animatedGain)} dB"
                     } else {
                         "BYPASSED"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (enabled) CyanAccent else TextMuted
+                    color = if (enabled) CyanGlow else TextMuted
                 )
             }
         }
 
+        Spacer(Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             IconButton(
                 onClick = { onIntensityChange((intensityPercent - 5).coerceIn(0, 100)) },
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(CircleShape)
-                    .background(ConsoleRecess)
-                    .border(1.dp, SilverBorder.copy(alpha = 0.65f), CircleShape)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DeepSlate)
+                    .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
                     .testTag("bass_intensity_minus")
             ) {
                 Icon(Icons.Rounded.Remove, contentDescription = "Decrease bass intensity by 5 percent", tint = TextPrimary)
@@ -395,12 +551,12 @@ fun RotaryBassDial(
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "SUBWOOFER DRIVE",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "DRIVE GAIN",
+                    style = MaterialTheme.typography.labelLarge,
                     color = TextSecondary
                 )
                 Text(
-                    text = "0% — 100% RANGE",
+                    text = "DRAG DIAL OR STEP",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )
@@ -410,9 +566,9 @@ fun RotaryBassDial(
                 onClick = { onIntensityChange((intensityPercent + 5).coerceIn(0, 100)) },
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(CircleShape)
-                    .background(ConsoleRecess)
-                    .border(1.dp, SilverBorder.copy(alpha = 0.65f), CircleShape)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DeepSlate)
+                    .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
                     .testTag("bass_intensity_plus")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Increase bass intensity by 5 percent", tint = TextPrimary)
@@ -445,101 +601,91 @@ fun SpectrumVisualizerCard(
         label = "visTreble"
     )
 
-    BassForgePanel(modifier = modifier, highlighted = isLive) {
-        ConsoleSectionHeader(
-            title = "REAL-TIME SPECTRUM & WAVEFORM",
-            icon = Icons.Rounded.GraphicEq,
-            iconTint = if (isLive) CyanAccent else TextSecondary,
-            trailing = {
-                ConsoleStatusPill(
-                    text = when {
-                        isLive -> frame.source.label
-                        !hasRecordAudioPermission -> "PERMISSION NEEDED"
-                        else -> "ARMED • STANDBY"
-                    },
-                    color = when {
-                        isLive -> CyanAccent
-                        !hasRecordAudioPermission -> SignalAmber
-                        else -> TextMuted
-                    }
-                )
-            }
-        )
-
+    StudioOpenSection(
+        title = "SPECTRUM ANALYZER",
+        accentColor = if (isLive) SignalGreen else TextMuted,
+        modifier = modifier,
+        trailing = {
+            ConsoleStatusPill(
+                text = when {
+                    isLive -> frame.source.label
+                    !hasRecordAudioPermission -> "MIC ACCESS"
+                    else -> "STANDBY"
+                },
+                color = when {
+                    isLive -> SignalGreen
+                    !hasRecordAudioPermission -> SignalAmber
+                    else -> TextMuted
+                }
+            )
+        }
+    ) {
         if (!hasRecordAudioPermission && onRequestAudioVisualizerPermission != null) {
-            Spacer(Modifier.height(10.dp))
             Surface(
                 onClick = onRequestAudioVisualizerPermission,
-                shape = RoundedCornerShape(10.dp),
-                color = ElectricBlue.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(5.dp),
+                color = DeepSlate,
+                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 10.dp)
                     .testTag("visualizer_permission_button")
             ) {
-                Text(
-                    text = "Grant Audio Capture Permission to Enable Live Spectrum & Waveform",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyanAccent,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Allow audio capture to activate live spectrum",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        // Spectrum Analyzer Canvas with calibrated dB gridlines
+        // Recessed calibrated FFT bay
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(98.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(94.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(ConsoleRecess)
-                .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            // Subtle horizontal reference gridlines
             listOf(0.25f, 0.50f, 0.75f).forEach { frac ->
                 val gy = size.height * frac
                 drawLine(
-                    color = CardBorder.copy(alpha = 0.35f),
+                    color = CardBorder.copy(alpha = 0.5f),
                     start = Offset(0f, gy),
                     end = Offset(size.width, gy),
-                    strokeWidth = 0.8.dp.toPx()
+                    strokeWidth = 0.7.dp.toPx()
                 )
             }
 
             val count = frame.spectrumBands.size.coerceAtLeast(1)
-            val gap = 3.5.dp.toPx()
+            val gap = 3.dp.toPx()
             val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
 
             frame.spectrumBands.forEachIndexed { idx, value ->
-                val clamped = value.coerceIn(0.025f, 1f)
+                val clamped = value.coerceIn(0.03f, 1f)
                 val barHeight = size.height * clamped
                 val x = idx * (barWidth + gap)
                 val y = size.height - barHeight
                 val barColor = when {
                     idx < 7 -> ElectricBlue
-                    idx < 16 -> CyanAccent
-                    else -> MetallicSilver.copy(alpha = 0.9f)
+                    idx < 16 -> CyanGlow
+                    else -> MetallicSilver.copy(alpha = 0.85f)
                 }
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(barColor, barColor.copy(alpha = 0.18f))
-                    ),
+                    color = barColor.copy(alpha = if (isLive) 0.88f else 0.25f),
                     topLeft = Offset(x, y),
                     size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(3f, 3f)
+                    cornerRadius = CornerRadius(1.5f, 1.5f)
                 )
-                if (isLive && value > 0.06f) {
-                    drawLine(
-                        color = barColor,
-                        start = Offset(x, y),
-                        end = Offset(x + barWidth, y),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
             }
         }
 
@@ -548,28 +694,28 @@ fun SpectrumVisualizerCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            listOf("32Hz", "125Hz", "500Hz", "2kHz", "8kHz", "16kHz").forEach { freq ->
+            listOf("32", "125", "500", "2k", "8k", "16k Hz").forEach { freq ->
                 Text(freq, style = MaterialTheme.typography.labelSmall, color = TextMuted)
             }
         }
 
         Spacer(Modifier.height(8.dp))
 
-        // Live Fluid Waveform Oscilloscope
+        // Clean oscilloscope line bay
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .height(38.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(ConsoleRecess)
-                .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
         ) {
             val midY = size.height / 2f
             drawLine(
-                color = CardBorder.copy(alpha = 0.55f),
+                color = CardBorder.copy(alpha = 0.6f),
                 start = Offset(0f, midY),
                 end = Offset(size.width, midY),
-                strokeWidth = 1.dp.toPx()
+                strokeWidth = 0.8.dp.toPx()
             )
             val wave = frame.waveform
             if (wave.size > 2) {
@@ -590,30 +736,29 @@ fun SpectrumVisualizerCard(
                 path.lineTo(prevX, prevY)
                 drawPath(
                     path = path,
-                    color = if (isLive) ElectricBlueBright else TextMuted.copy(alpha = 0.45f),
-                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                    color = if (isLive) TextPrimary else TextMuted.copy(alpha = 0.45f),
+                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Bass / Mid / Treble / Output dBFS meters
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BandLevelBar("BASS", smoothBass, ElectricBlue, Modifier.weight(1f))
-            BandLevelBar("MID", smoothMid, CyanAccent, Modifier.weight(1f))
-            BandLevelBar("TREBLE", smoothTreble, MetallicSilver, Modifier.weight(1f))
+            BandLevelBar("SUB", smoothBass, ElectricBlue, Modifier.weight(1f))
+            BandLevelBar("MID", smoothMid, CyanGlow, Modifier.weight(1f))
+            BandLevelBar("AIR", smoothTreble, MetallicSilver, Modifier.weight(1f))
             Column(
-                modifier = Modifier.weight(0.95f),
+                modifier = Modifier.weight(0.9f),
                 horizontalAlignment = Alignment.End
             ) {
-                Text("OUTPUT", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Text("OUT", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                 Text(
-                    text = if (!isLive) "-∞ dBFS" else String.format("%.1f dB", frame.outputLevelDb),
+                    text = if (!isLive) "-∞ dB" else String.format("%.1f dB", frame.outputLevelDb),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isLive && frame.outputLevelDb > -1.5f) SignalAmber else TextPrimary
                 )
@@ -635,21 +780,19 @@ private fun BandLevelBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-            Text("${(level * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text("${(level * 100).roundToInt()}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         }
         Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(ConsoleRecess)
+                .height(3.dp)
+                .background(CardBorder)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(level.coerceIn(0.02f, 1f))
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .height(3.dp)
                     .background(color)
             )
         }
@@ -662,63 +805,60 @@ fun FrequencyResponseGraph(
     safeHighPassHz: Float,
     modifier: Modifier = Modifier
 ) {
-    BassForgePanel(modifier = modifier) {
-        ConsoleSectionHeader(
-            title = "FREQUENCY RESPONSE CURVE",
-            trailing = {
-                ConsoleStatusPill(
-                    text = "HPF ${safeHighPassHz.roundToInt()} Hz • ±20 dB",
-                    color = CyanAccent
-                )
-            }
-        )
-        Spacer(Modifier.height(10.dp))
-
+    StudioOpenSection(
+        title = "TRANSFER RESPONSE",
+        accentColor = CyanGlow,
+        modifier = modifier,
+        trailing = {
+            Text(
+                text = "HPF ${safeHighPassHz.roundToInt()} Hz  ·  ±24 dB",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+        }
+    ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(136.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(ConsoleRecess)
-                .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
         ) {
             val midY = size.height / 2f
-            val dbRange = 20f
+            val dbRange = 24f
 
-            // Horizontal dB lines (+10dB, 0dB, -10dB)
-            listOf(0f, 10f, -10f).forEach { db ->
-                val y = midY - (db / dbRange) * (size.height * 0.45f)
+            listOf(0f, 12f, -12f).forEach { db ->
+                val y = midY - (db / dbRange) * (size.height * 0.44f)
                 drawLine(
-                    color = if (db == 0f) SilverBorder.copy(alpha = 0.75f) else CardBorder.copy(alpha = 0.42f),
+                    color = if (db == 0f) SilverBorder.copy(alpha = 0.7f) else CardBorder.copy(alpha = 0.55f),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
-                    strokeWidth = if (db == 0f) 1.3.dp.toPx() else 0.8.dp.toPx()
+                    strokeWidth = if (db == 0f) 1.dp.toPx() else 0.7.dp.toPx()
                 )
             }
 
-            // Vertical octave markers (60Hz, 250Hz, 1kHz, 4kHz)
             listOf(60.0, 250.0, 1000.0, 4000.0).forEach { f ->
                 val t = (kotlin.math.ln(f / 20.0) / kotlin.math.ln(20000.0 / 20.0)).toFloat().coerceIn(0f, 1f)
                 val gx = t * size.width
                 drawLine(
-                    color = CardBorder.copy(alpha = 0.35f),
+                    color = CardBorder.copy(alpha = 0.45f),
                     start = Offset(gx, 0f),
                     end = Offset(gx, size.height),
-                    strokeWidth = 0.8.dp.toPx()
+                    strokeWidth = 0.7.dp.toPx()
                 )
             }
 
-            // Subsonic HPF safety floor marker
+            // Subsonic HPF safety floor hairline
             val hpfT = (kotlin.math.ln(safeHighPassHz.coerceIn(20f, 200f) / 20.0) / kotlin.math.ln(20000.0 / 20.0)).toFloat()
             drawLine(
-                color = SignalAmber.copy(alpha = 0.65f),
-                start = Offset(hpfT * size.width, 4.dp.toPx()),
-                end = Offset(hpfT * size.width, size.height - 4.dp.toPx()),
-                strokeWidth = 1.2.dp.toPx()
+                color = SignalAmber.copy(alpha = 0.75f),
+                start = Offset(hpfT * size.width, 0f),
+                end = Offset(hpfT * size.width, size.height),
+                strokeWidth = 1.dp.toPx()
             )
 
-            // Curve path from 20Hz to 20kHz on log scale
-            val steps = 84
+            val steps = 96
             val linePath = Path()
             val fillPath = Path()
             for (i in 0..steps) {
@@ -726,7 +866,7 @@ fun FrequencyResponseGraph(
                 val freq = 20.0 * (20000.0 / 20.0).pow(t.toDouble())
                 val db = evalMagnitudeDb(freq).toFloat().coerceIn(-dbRange, dbRange)
                 val x = t * size.width
-                val y = midY - (db / dbRange) * (size.height * 0.45f)
+                val y = midY - (db / dbRange) * (size.height * 0.44f)
                 if (i == 0) {
                     linePath.moveTo(x, y)
                     fillPath.moveTo(x, midY)
@@ -742,17 +882,17 @@ fun FrequencyResponseGraph(
             drawPath(
                 path = fillPath,
                 brush = Brush.verticalGradient(
-                    listOf(ElectricBlue.copy(alpha = 0.32f), Color.Transparent)
+                    listOf(ElectricBlue.copy(alpha = 0.22f), Color.Transparent)
                 )
             )
             drawPath(
                 path = linePath,
-                brush = Brush.horizontalGradient(listOf(ElectricBlue, CyanAccent, CyanGlow)),
-                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                brush = Brush.horizontalGradient(listOf(ElectricBlue, CyanGlow, TextPrimary)),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -776,47 +916,44 @@ fun ProtectionTelemetryCard(
         isBypassed -> TextMuted
         else -> SignalGreen
     }
-    val badgeLabel = when {
-        telemetry.isClipWarning -> "CRITICAL • OVERLOAD GUARD"
-        telemetry.isLimiting -> "WARNING • LIMITING"
+    val statusShort = when {
+        telemetry.isClipWarning -> "OVERLOAD"
+        telemetry.isLimiting -> "LIMITING"
         isBypassed -> "BYPASSED"
-        else -> "SAFE • NORMAL"
-    }
-    val statusIcon = when {
-        telemetry.isClipWarning || telemetry.isLimiting -> Icons.Rounded.Warning
-        isBypassed -> Icons.Rounded.Shield
-        else -> Icons.Rounded.CheckCircle
+        else -> "NOMINAL"
     }
 
     BassForgePanel(
         modifier = modifier,
-        highlighted = telemetry.isClipWarning || telemetry.isLimiting,
-        accentBorderColor = if (telemetry.isClipWarning || telemetry.isLimiting) statusColor else null
+        accentBorderColor = statusColor
     ) {
-        ConsoleSectionHeader(
-            title = "SPEAKER PROTECTION ENGINE",
-            icon = statusIcon,
-            iconTint = statusColor,
-            trailing = {
-                ConsoleStatusPill(text = badgeLabel, color = statusColor)
-            }
-        )
-
-        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "PROTECTION & HEADROOM",
+                style = MaterialTheme.typography.labelLarge,
+                color = TextPrimary
+            )
+            ConsoleStatusPill(text = statusShort, color = statusColor)
+        }
+        Spacer(Modifier.height(4.dp))
         Text(
             text = telemetry.protectionStatusText,
             style = MaterialTheme.typography.bodySmall,
-            color = when {
-                telemetry.isClipWarning -> SignalRed
-                telemetry.isLimiting -> SignalAmber
-                else -> TextSecondary
-            }
+            color = TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = CardBorder)
         Spacer(Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
             TelemetryStatCell(
                 label = "GAIN RED.",
@@ -824,17 +961,19 @@ fun ProtectionTelemetryCard(
                 color = statusColor,
                 modifier = Modifier.weight(1f)
             )
+            VerticalDivider(modifier = Modifier.height(30.dp), color = CardBorder)
             TelemetryStatCell(
                 label = "BASS LOAD",
                 value = "${(telemetry.bassEnergyLoad * 100).roundToInt()}%",
-                color = if (telemetry.bassEnergyLoad > 0.78f) SignalAmber else ElectricBlueBright,
-                modifier = Modifier.weight(1f)
+                color = if (telemetry.bassEnergyLoad > 0.82f) SignalAmber else TextPrimary,
+                modifier = Modifier.weight(1f).padding(start = 12.dp)
             )
+            VerticalDivider(modifier = Modifier.height(30.dp), color = CardBorder)
             TelemetryStatCell(
-                label = "CLIPS GUARDED",
+                label = "CLIPS",
                 value = "${telemetry.clipEventCount}",
                 color = if (telemetry.clipEventCount > 0) SignalAmber else TextPrimary,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.8f).padding(start = 12.dp)
             )
         }
     }
@@ -847,73 +986,59 @@ private fun TelemetryStatCell(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(ConsoleRecess)
-            .border(1.dp, CardBorder.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-    ) {
+    Column(modifier = modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium,
             color = color
         )
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BassFrequencyChipStrip(
     selectedCenterHz: Float,
     onSelectCenterHz: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeBand = com.example.domain.model.BassFrequencyBand.closestTo(selectedCenterHz)
-    androidx.compose.foundation.layout.FlowRow(
+    val activeBand = BassFrequencyBand.closestTo(selectedCenterHz)
+    FlowRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        com.example.domain.model.BassFrequencyBand.entries.forEach { band ->
+        BassFrequencyBand.entries.forEach { band ->
             val selected = band == activeBand
-            val bgColor by animateColorAsState(
-                targetValue = if (selected) ElectricBlue.copy(alpha = 0.22f) else ConsoleRecess,
-                animationSpec = tween(durationMillis = 180),
-                label = "chipBg_${band.name}"
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (selected) CyanAccent else CardBorder,
-                animationSpec = tween(durationMillis = 180),
-                label = "chipBorder_${band.name}"
-            )
             Surface(
                 onClick = { onSelectCenterHz(band.centerHz) },
-                shape = RoundedCornerShape(10.dp),
-                color = bgColor,
-                border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
-                modifier = Modifier.testTag("freq_chip_${band.centerHz.toInt()}")
+                shape = RoundedCornerShape(4.dp),
+                color = if (selected) ElevatedPanel else ConsoleRecess,
+                border = BorderStroke(1.dp, if (selected) ElectricBlue else CardBorder),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("freq_chip_${band.centerHz.toInt()}")
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.Center
                 ) {
+                    Text(
+                        text = "${band.centerHz.toInt()} Hz",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) ElectricBlueBright else TextPrimary,
+                        maxLines = 1
+                    )
                     Text(
                         text = band.label,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) CyanAccent else TextPrimary,
+                        color = if (selected) MetallicSilver else TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${band.centerHz.toInt()} Hz",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) ElectricBlueBright else TextMuted,
-                        maxLines = 1
                     )
                 }
             }

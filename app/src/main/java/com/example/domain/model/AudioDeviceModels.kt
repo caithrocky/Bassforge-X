@@ -39,6 +39,8 @@ data class SpeakerProfile(
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
     val groundShakerMode: Boolean = false,
+    val wooferCoreEnabled: Boolean = true,
+    val wooferProjectionPercent: Int = 85,
     val selectedCenterHz: Float = 55f,
     val safeHighPassHz: Float = deviceType.recommendedHighPassHz,
     val lastUsedTimestamp: Long = System.currentTimeMillis()

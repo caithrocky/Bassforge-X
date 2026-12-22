@@ -75,6 +75,8 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setCinemaMode(enabled: Boolean) = container.setSmartModes(cinema = enabled)
     fun setNightMode(enabled: Boolean) = container.setSmartModes(night = enabled)
     fun setGroundShakerMode(enabled: Boolean) = container.setSmartModes(groundShaker = enabled)
+    fun setWooferCoreEnabled(enabled: Boolean) = container.setWooferCoreEnabled(enabled)
+    fun setWooferProjectionPercent(percent: Int) = container.setWooferProjectionPercent(percent)
 
     // --- Equalizer ---
     fun setEqEnabled(enabled: Boolean) = container.setEqEnabled(enabled)

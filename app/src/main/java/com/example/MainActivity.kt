@@ -64,6 +64,7 @@ import com.example.ui.theme.CardBorder
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DeepSlate
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -222,9 +223,9 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = CyanAccent,
-                                        selectedTextColor = CyanAccent,
-                                        indicatorColor = ElectricBlue.copy(alpha = 0.22f),
+                                        selectedIconColor = ElectricBlueBright,
+                                        selectedTextColor = TextPrimary,
+                                        indicatorColor = ElectricBlue.copy(alpha = 0.16f),
                                         unselectedIconColor = TextMuted,
                                         unselectedTextColor = TextMuted
                                     ),
@@ -264,9 +265,9 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                                     )
                                 },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = CyanAccent,
-                                    selectedTextColor = CyanAccent,
-                                    indicatorColor = ElectricBlue.copy(alpha = 0.22f),
+                                    selectedIconColor = ElectricBlueBright,
+                                    selectedTextColor = TextPrimary,
+                                    indicatorColor = ElectricBlue.copy(alpha = 0.16f),
                                     unselectedIconColor = TextMuted,
                                     unselectedTextColor = TextMuted
                                 ),
@@ -280,7 +281,11 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                 NavHost(
                     navController = navController,
                     startDestination = BassForgeRoute.HOME.route,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170)) },
+                    exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+                    popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170)) },
+                    popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) }
                 ) {
                     composable(BassForgeRoute.HOME.route) {
                         HomeScreen(
@@ -304,6 +309,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onToggleNightMode = vm::setNightMode,
                             onToggleCinemaMode = vm::setCinemaMode,
                             onToggleGroundShaker = vm::setGroundShakerMode,
+                            onToggleWooferCore = vm::setWooferCoreEnabled,
                             onMediaPlayPause = vm::toggleExternalPlayPause,
                             onMediaNext = vm::externalNext,
                             onMediaPrev = vm::externalPrev,
@@ -336,6 +342,8 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                                 vm.setNightMode(night ?: bassState.nightMode)
                             },
                             onGroundShakerModeChange = vm::setGroundShakerMode,
+                            onWooferCoreChange = vm::setWooferCoreEnabled,
+                            onWooferProjectionChange = vm::setWooferProjectionPercent,
                             onUpdateProtectionConfig = vm::updateProtectionConfig,
                             onDynamicLoudnessChange = vm::setDynamicLoudness,
                             onAutoLevelChange = vm::setAutoLevelBalance,
@@ -360,6 +368,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onEnableVisualizer = { vm.setExternalVisualizerEnabled(true) },
                             onToggleBass = vm::toggleBass,
                             onToggleGroundShaker = vm::setGroundShakerMode,
+                            onToggleWooferCore = vm::setWooferCoreEnabled,
                             onBassIntensityChange = vm::setBassIntensity,
                             onVolumeBoosterChange = vm::setVolumeBoosterPercent,
                             onEnhancedGainChange = vm::setEnhancedGainDb,

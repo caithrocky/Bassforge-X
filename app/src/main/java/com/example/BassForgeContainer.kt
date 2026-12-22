@@ -687,7 +687,9 @@ class BassForgeContainer(context: Context) {
             cinemaMode = profile.cinemaMode,
             nightMode = profile.nightMode,
             centerHz = profile.selectedCenterHz,
-            groundShakerMode = profile.groundShakerMode
+            groundShakerMode = profile.groundShakerMode,
+            wooferCoreEnabled = profile.wooferCoreEnabled,
+            wooferProjectionPercent = profile.wooferProjectionPercent
         )
         bassDspProcessor.setVolumeBoosterPercent(profile.volumeBoosterPercent)
         equalizerProcessor.applyProfileConfig(
@@ -863,6 +865,21 @@ class BassForgeContainer(context: Context) {
             }
         }
         syncExternalEffectsIfNeeded()
+    }
+
+    fun setWooferCoreEnabled(enabled: Boolean) {
+        bassDspProcessor.setWooferCoreEnabled(enabled)
+        appScope.launch {
+            speakerProfileManager.saveCurrentProfileUpdate { it.copy(wooferCoreEnabled = enabled) }
+        }
+        syncExternalEffectsIfNeeded()
+    }
+
+    fun setWooferProjectionPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        bassDspProcessor.setWooferProjectionPercent(clamped)
+        scheduleProfileUpdate { it.copy(wooferProjectionPercent = clamped) }
+        scheduleExternalEffectsSync()
     }
 
     fun setEqEnabled(enabled: Boolean) {

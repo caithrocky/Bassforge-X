@@ -161,6 +161,8 @@ data class BassEngineState(
     val cinemaMode: Boolean = false,
     val nightMode: Boolean = false,
     val groundShakerMode: Boolean = false,
+    val wooferCoreEnabled: Boolean = true,
+    val wooferProjectionPercent: Int = 85,
     val safeHighPassHz: Float = 22f,
     val dynamicBassScale: Float = 1.0f
 )

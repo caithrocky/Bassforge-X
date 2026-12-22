@@ -12,6 +12,7 @@ enum class BiquadType {
     LOW_PASS,
     HIGH_PASS,
     LOW_SHELF,
+    HIGH_SHELF,
     PEAKING
 }
 
@@ -105,6 +106,15 @@ class BiquadFilter {
                 na0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
                 na1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW0)
                 na2 = (a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha
+            }
+            BiquadType.HIGH_SHELF -> {
+                val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+                nb0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)
+                nb1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
+                nb2 = a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)
+                na0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+                na1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW0)
+                na2 = (a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha
             }
             BiquadType.PEAKING -> {
                 nb0 = 1.0 + alpha * a
