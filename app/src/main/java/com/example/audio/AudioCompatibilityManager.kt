@@ -250,9 +250,9 @@ class AudioCompatibilityManager(
         refreshCapabilities()
 
         val appliedBassDb = when {
-            isBluetoothSpeaker && bassState.groundShakerMode -> (20.5f + 15.0f) * boost01
-            isBluetoothSpeaker && isDeepProfile -> (18.5f + 12.8f) * boost01
-            isBluetoothSpeaker -> (12.5f + 7.8f) * boost01
+            isBluetoothSpeaker && bassState.groundShakerMode -> (21.5f + 14.5f) * boost01
+            isBluetoothSpeaker && isDeepProfile -> (19.5f + 12.2f) * boost01
+            isBluetoothSpeaker -> (13.0f + 7.5f) * boost01
             bassState.groundShakerMode -> (18.5f + 14.2f) * boost01
             isDeepProfile -> (16.5f + 12.5f) * boost01
             else -> (9.0f + 4.5f) * boost01

@@ -576,13 +576,13 @@ class BassDspPipelineTest {
             deepBassMode = true,
             isBluetoothOutput = true
         )
-        assertTrue("BT Deep Bass anchor (${btDeepPre[0].cutoffHz} Hz) sits ultra-deep 40..48 Hz", btDeepPre[0].cutoffHz in 40f..48f)
-        assertTrue("BT Deep Bass rhythm body (${btDeepPre[1].cutoffHz} Hz) locks 86..108 Hz", btDeepPre[1].cutoffHz in 86f..108f)
-        assertTrue("BT Deep Bass gain (${btDeepPre[0].gainDb} dB) hits massive range 17.5..19.5 dB", btDeepPre[0].gainDb in 17.5f..19.5f)
-        assertTrue("BT Deep Bass anti-mud (${btDeepPre[2].gainDb} dB) scoops 295 Hz cleanly", btDeepPre[2].cutoffHz == 295f && btDeepPre[2].gainDb <= -3.0f)
+        assertTrue("BT Deep Bass anchor (${btDeepPre[0].cutoffHz} Hz) sits ultra-deep 36..44 Hz", btDeepPre[0].cutoffHz in 36f..44f)
+        assertTrue("BT Deep Bass rhythm body (${btDeepPre[1].cutoffHz} Hz) locks 78..98 Hz", btDeepPre[1].cutoffHz in 78f..98f)
+        assertTrue("BT Deep Bass gain (${btDeepPre[0].gainDb} dB) hits massive range 18.5..20.5 dB", btDeepPre[0].gainDb in 18.5f..20.5f)
+        assertTrue("BT Deep Bass anti-mud (${btDeepPre[2].gainDb} dB) scoops 290 Hz cleanly", btDeepPre[2].cutoffHz == 290f && btDeepPre[2].gainDb <= -3.4f)
 
-        assertTrue("BT Ground Shaker anchor (${btGsPre[0].cutoffHz} Hz) sits ultra-deep 34..42 Hz", btGsPre[0].cutoffHz in 34f..42f)
-        assertTrue("BT Ground Shaker gain (${btGsPre[0].gainDb} dB) exceeds Deep Bass and hits 19.5..21.5 dB", btGsPre[0].gainDb > btDeepPre[0].gainDb && btGsPre[0].gainDb in 19.5f..21.5f)
+        assertTrue("BT Ground Shaker anchor (${btGsPre[0].cutoffHz} Hz) sits ultra-deep 30..38 Hz", btGsPre[0].cutoffHz in 30f..38f)
+        assertTrue("BT Ground Shaker gain (${btGsPre[0].gainDb} dB) exceeds Deep Bass and hits 20.5..22.5 dB", btGsPre[0].gainDb > btDeepPre[0].gainDb && btGsPre[0].gainDb in 20.5f..22.5f)
 
         // Input headroom unlocks massive drive while keeping a cap <= 4.2 dB
         val btInputHeadroom = com.example.audio.BassEngine.computeInputGainDb(
@@ -593,12 +593,12 @@ class BassDspPipelineTest {
         )
         assertTrue("BT input headroom ($btInputHeadroom dB) must stay capped <= 4.2 dB", btInputHeadroom <= 4.2f)
 
-        // Fallback EQ dominates Band 0 at +15 dB and keeps 5-band punch (120..460 Hz) thick instead of hollowing it out
+        // Fallback EQ dominates Band 0 at +15 dB and keeps 5-band punch (120..460 Hz) controlled so vocals cut through
         val btBassBand = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 30f,
             bandMaxHz = 120f,
             boost01 = 1.0f,
-            centerHz = 44f,
+            centerHz = 40f,
             groundShakerMode = true,
             deepBassMode = true,
             isBluetoothOutput = true
@@ -607,7 +607,7 @@ class BassDspPipelineTest {
             bandMinHz = 120f,
             bandMaxHz = 460f,
             boost01 = 1.0f,
-            centerHz = 44f,
+            centerHz = 40f,
             groundShakerMode = true,
             deepBassMode = true,
             isBluetoothOutput = true
@@ -623,8 +623,15 @@ class BassDspPipelineTest {
             bandMinHz = 250f,
             bandMaxHz = 340f,
             boost01 = 1.0f,
-            centerHz = 48f,
+            centerHz = 42f,
             deepBassMode = true,
+            isBluetoothOutput = true
+        )
+        val btInstrumentLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
+            bandMinHz = 460f,
+            bandMaxHz = 1800f,
+            boost01 = 1.0f,
+            vocalClarityEnabled = true,
             isBluetoothOutput = true
         )
         val btVocalLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
@@ -642,34 +649,35 @@ class BassDspPipelineTest {
             isBluetoothOutput = true
         )
         assertEquals("BT sub-bass band must hit full +15.0 dB hardware ceiling", 15.0f, btBassBand, 0.01f)
-        assertTrue("BT 5-band punch (120..460 Hz) must stay thick & positive ($bt5BandPunch dB), not scooped negative", bt5BandPunch >= 4.0f)
+        assertTrue("BT 5-band punch (120..460 Hz) must stay controlled ($bt5BandPunch dB) so it doesn't mask vocals", bt5BandPunch in 4.0f..7.5f)
         assertEquals("BT 5-band punch (120..460 Hz) must not get double-scooped by vocal mud trim", 0f, bt5BandMudTrim, 0.01f)
-        assertTrue("BT narrow mud band (250..340 Hz, $btMudBand dB) scoops cleanly < -2.5 dB", btMudBand < -2.5f)
-        assertTrue("BT vocal clarity ($btVocalLift dB) projects strongly >= +4.0 dB", btVocalLift >= 4.0f)
-        assertTrue("BT rhythm air ($btAirLift dB) lifts cleanly >= +2.5 dB", btAirLift >= 2.5f)
+        assertTrue("BT narrow mud band (250..340 Hz, $btMudBand dB) scoops cleanly < -3.0 dB", btMudBand < -3.0f)
+        assertTrue("BT instruments/body (460..1800 Hz, $btInstrumentLift dB) lift cleanly >= +2.2 dB", btInstrumentLift >= 2.2f)
+        assertTrue("BT vocal clarity ($btVocalLift dB) projects strongly >= +5.0 dB", btVocalLift >= 5.0f)
+        assertTrue("BT rhythm air ($btAirLift dB) lifts cleanly >= +3.5 dB", btAirLift >= 3.5f)
 
-        // BassDSPProcessor Bluetooth speaker mode yields massive sub-bass dominance & even heavier Ground Shaker
+        // BassDSPProcessor Bluetooth speaker mode yields massive ultra-deep sub-bass & even heavier Ground Shaker
         val protection = SpeakerProtectionEngine().apply { configureSampleRate(48000) }
         val bass = BassDSPProcessor(protection).apply {
             configureSampleRate(48000)
             setBluetoothSpeakerMode(true)
-            setSafeHighPassHz(24f, maxSafeGainDb = 26.0f)
+            setSafeHighPassHz(22f, maxSafeGainDb = 26.0f)
             setProfile(BassProfile.DEEP_BASS)
             setIntensityPercent(100)
             setSmartVocalClarity(true)
         }
-        val deepGainAt44Hz = bass.magnitudeDbAt(44.0)
+        val deepGainAt44Hz = bass.magnitudeDbAt(40.0)
         val deepGainAt55Hz = bass.magnitudeDbAt(55.0)
         val deepGainAt105Hz = bass.magnitudeDbAt(105.0)
         val deepGainAt20Hz = bass.magnitudeDbAt(20.0)
-        assertTrue("BT Deep 44Hz sub bass (${deepGainAt44Hz} dB) must be massive >= 18.0 dB", deepGainAt44Hz >= 18.0)
+        assertTrue("BT Deep 40Hz sub bass (${deepGainAt44Hz} dB) must be massive >= 18.0 dB", deepGainAt44Hz >= 18.0)
         assertTrue("BT Deep 55Hz deep bass (${deepGainAt55Hz} dB) must be massive >= 18.0 dB", deepGainAt55Hz >= 18.0)
-        assertTrue("BT Deep 105Hz rhythm body (${deepGainAt105Hz} dB) must stay punchy >= 8.0 dB", deepGainAt105Hz >= 8.0)
-        assertTrue("BT sub-20Hz (${deepGainAt20Hz} dB) must remain rolled off relative to 44Hz (${deepGainAt44Hz} dB)", deepGainAt20Hz < deepGainAt44Hz - 3.5)
+        assertTrue("BT Deep 105Hz rhythm body (${deepGainAt105Hz} dB) must stay punchy >= 7.0 dB", deepGainAt105Hz >= 7.0)
+        assertTrue("BT sub-20Hz (${deepGainAt20Hz} dB) must remain rolled off relative to 40Hz (${deepGainAt44Hz} dB)", deepGainAt20Hz < deepGainAt44Hz - 2.5)
 
         bass.setGroundShakerMode(true)
         val gsGainAt38Hz = bass.magnitudeDbAt(38.0)
-        assertTrue("BT Ground Shaker 38Hz (${gsGainAt38Hz} dB) must hit heavier than Deep 44Hz (${deepGainAt44Hz} dB)", gsGainAt38Hz > deepGainAt44Hz)
+        assertTrue("BT Ground Shaker 38Hz (${gsGainAt38Hz} dB) must hit heavier than Deep 40Hz (${deepGainAt44Hz} dB)", gsGainAt38Hz > deepGainAt44Hz)
     }
 
     private fun generate60HzSine(frames: Int, amp: Double): DoubleArray {

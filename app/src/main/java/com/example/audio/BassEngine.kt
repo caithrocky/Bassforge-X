@@ -170,41 +170,41 @@ class BassEngine(
         ): List<PreEqBandSpec> {
             val b = boost01.coerceIn(0f, 1f)
             val c = when {
-                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(34f, 42f)
-                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(40f, 48f)
-                isBluetoothOutput -> centerHz.coerceIn(42f, 18000f)
+                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(30f, 38f)
+                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(36f, 44f)
+                isBluetoothOutput -> centerHz.coerceIn(38f, 18000f)
                 groundShakerMode -> minOf(centerHz, 34f).coerceIn(26f, 34f)
                 deepBassMode -> minOf(centerHz, 44f).coerceIn(30f, 44f)
                 else -> centerHz.coerceIn(20f, 18000f)
             }
             val band0Gain = when {
-                isBluetoothOutput && groundShakerMode -> 20.5f * b
-                isBluetoothOutput && deepBassMode -> 18.5f * b
-                isBluetoothOutput -> 12.5f * b
+                isBluetoothOutput && groundShakerMode -> 21.5f * b
+                isBluetoothOutput && deepBassMode -> 19.5f * b
+                isBluetoothOutput -> 13.0f * b
                 groundShakerMode -> 18.5f * b
                 deepBassMode -> 16.5f * b
                 else -> 9.0f * b
             }
             val band1Freq = when {
-                isBluetoothOutput && groundShakerMode -> (c * 2.25f).coerceIn(78f, 98f)
-                isBluetoothOutput && deepBassMode -> (c * 2.15f).coerceIn(86f, 108f)
+                isBluetoothOutput && groundShakerMode -> (c * 2.25f).coerceIn(70f, 90f)
+                isBluetoothOutput && deepBassMode -> (c * 2.15f).coerceIn(78f, 98f)
                 groundShakerMode -> (c * 2.85f).coerceIn(c + 12f, 19500f)
                 deepBassMode -> (c * 2.45f).coerceIn(c + 12f, 19500f)
                 else -> (c * 2.2f).coerceIn(c + 10f, 19500f)
             }
             val band1Gain = when {
-                isBluetoothOutput && groundShakerMode -> 15.0f * b
-                isBluetoothOutput && deepBassMode -> 12.8f * b
-                isBluetoothOutput -> band0Gain * 0.62f
+                isBluetoothOutput && groundShakerMode -> 14.5f * b
+                isBluetoothOutput && deepBassMode -> 12.2f * b
+                isBluetoothOutput -> band0Gain * 0.58f
                 groundShakerMode -> 14.2f * b
                 deepBassMode -> 12.5f * b
                 else -> band0Gain * 0.5f
             }
-            val band2Freq = if (isBluetoothOutput) 295f else VOCAL_CLEARANCE_HZ
+            val band2Freq = if (isBluetoothOutput) 290f else VOCAL_CLEARANCE_HZ
             val band2Gain = when {
-                isBluetoothOutput && groundShakerMode -> -3.8f * b
-                isBluetoothOutput && deepBassMode -> -3.2f * b
-                isBluetoothOutput -> -2.4f * b
+                isBluetoothOutput && groundShakerMode -> -4.2f * b
+                isBluetoothOutput && deepBassMode -> -3.6f * b
+                isBluetoothOutput -> -2.8f * b
                 groundShakerMode -> -2.6f * b
                 deepBassMode -> -2.0f * b
                 else -> -1.5f * b
@@ -284,17 +284,17 @@ class BassEngine(
             val bandCenter = kotlin.math.sqrt(safeMin * safeMax)
 
             val effCenter = when {
-                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(34f, 42f)
-                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(40f, 48f)
-                isBluetoothOutput -> centerHz.coerceIn(42f, 18000f)
+                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(30f, 38f)
+                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(36f, 44f)
+                isBluetoothOutput -> centerHz.coerceIn(38f, 18000f)
                 groundShakerMode -> minOf(centerHz, 34f).coerceAtLeast(26f)
                 deepBassMode -> minOf(centerHz, 44f).coerceAtLeast(30f)
                 else -> centerHz
             }
             val mainGain = when {
                 isBluetoothOutput && groundShakerMode -> 15.0f * b
-                isBluetoothOutput && deepBassMode -> 14.5f * b
-                isBluetoothOutput -> 11.0f * b
+                isBluetoothOutput && deepBassMode -> 14.8f * b
+                isBluetoothOutput -> 11.2f * b
                 groundShakerMode -> 15.0f * b
                 deepBassMode -> 14.2f * b
                 else -> 9.0f * b
@@ -308,29 +308,29 @@ class BassEngine(
             }
             val shoulderHz = (effCenter * shoulderMul).coerceIn(effCenter + 12f, 19500f)
             val shoulderGain = when {
-                isBluetoothOutput && groundShakerMode -> 11.5f * b
-                isBluetoothOutput && deepBassMode -> 10.2f * b
-                isBluetoothOutput -> mainGain * 0.60f
+                isBluetoothOutput && groundShakerMode -> 10.8f * b
+                isBluetoothOutput && deepBassMode -> 9.6f * b
+                isBluetoothOutput -> mainGain * 0.58f
                 groundShakerMode -> 11.5f * b
                 deepBassMode -> 9.8f * b
                 else -> mainGain * 0.5f
             }
             val bodyBridgeGain = when {
-                isBluetoothOutput && groundShakerMode -> 8.8f * b
-                isBluetoothOutput && deepBassMode -> 7.2f * b
+                isBluetoothOutput && groundShakerMode -> 6.0f * b
+                isBluetoothOutput && deepBassMode -> 5.0f * b
                 groundShakerMode -> 7.4f * b
                 deepBassMode -> 5.8f * b
                 else -> 0f
             }
-            val dipHz = if (isBluetoothOutput) 295f else VOCAL_CLEARANCE_HZ
+            val dipHz = if (isBluetoothOutput) 290f else VOCAL_CLEARANCE_HZ
             // Avoid scooping out a wide 5-band Equalizer's 120..460 Hz punch/body band on Bluetooth speakers;
-            // only apply the 295 Hz mud dip when the band is narrow (e.g. 10-band EQ) or sits above 190 Hz.
+            // only apply the 290 Hz mud dip when the band is narrow (e.g. 10-band EQ) or sits above 190 Hz.
             val applyMudDip = !isBluetoothOutput || (safeMax - safeMin) < 260f || safeMin >= 190f
             val vocalDipGain = when {
                 !applyMudDip -> 0f
-                isBluetoothOutput && groundShakerMode -> -3.8f * b
-                isBluetoothOutput && deepBassMode -> -3.2f * b
-                isBluetoothOutput -> -2.4f * b
+                isBluetoothOutput && groundShakerMode -> -4.2f * b
+                isBluetoothOutput && deepBassMode -> -3.6f * b
+                isBluetoothOutput -> -2.8f * b
                 groundShakerMode -> -2.4f * b
                 deepBassMode -> -2.0f * b
                 else -> -1.5f * b
@@ -362,10 +362,11 @@ class BassEngine(
         }
 
         /**
-         * Frequency-mapped vocal clarity & rhythm balance contour for hardware Equalizer:
+         * Frequency-mapped vocal clarity & instrument balance contour for hardware Equalizer:
          * - Trims boxy low-mid overlap around 285–310 Hz (only on narrow/upper bands for BT speakers so 5-band punch never hollows out)
-         * - Lifts vocal clarity & snare articulation across 2.0–4.0 kHz
-         * - Adds crisp rhythmic hi-hat air around 10–12 kHz without piercing harshness
+         * - Brings up instruments & vocal warmth around 1.15 kHz
+         * - Projects lead vocals & snare articulation clearly across 2.0–5.0 kHz
+         * - Adds crisp hi-hat, cymbal & acoustic instrument air around 10–12 kHz
          */
         fun computeFallbackVocalLiftDb(
             bandMinHz: Float,
@@ -391,15 +392,15 @@ class BassEngine(
             val applyMudTrim = !isBluetoothOutput || (safeMax - safeMin) < 260f || safeMin >= 190f
             val mudFreq = if (isBluetoothOutput) 285f else 310f
             val mudTrim = if (applyMudTrim) {
-                (if (isBluetoothOutput) -3.0f else -1.8f) * b * proximity(mudFreq, 0.55f)
+                (if (isBluetoothOutput) -3.4f else -1.8f) * b * proximity(mudFreq, 0.55f)
             } else 0f
-            val bodyClarityLift = if (isBluetoothOutput) 1.6f * b * proximity(1150f, 0.70f) else 0f
-            val presenceFreq = if (isBluetoothOutput) 3250f else 3500f
-            val presenceLift = (if (isBluetoothOutput) 4.4f else 3.4f) * b * proximity(presenceFreq, 1.0f)
-            val airFreq = if (isBluetoothOutput) 11200f else 12000f
-            val airLift = (if (isBluetoothOutput) 3.0f else 2.0f) * b * proximity(airFreq, 0.85f)
-            val upperLimit = if (isBluetoothOutput) 5.4f else 4.2f
-            return (mudTrim + bodyClarityLift + presenceLift + airLift).coerceIn(-3.6f, upperLimit)
+            val bodyClarityLift = if (isBluetoothOutput) 2.6f * b * proximity(1150f, 0.70f) else 0f
+            val presenceFreq = if (isBluetoothOutput) 3200f else 3500f
+            val presenceLift = (if (isBluetoothOutput) 5.4f else 3.4f) * b * proximity(presenceFreq, 1.0f)
+            val airFreq = if (isBluetoothOutput) 11000f else 12000f
+            val airLift = (if (isBluetoothOutput) 3.8f else 2.0f) * b * proximity(airFreq, 0.85f)
+            val upperLimit = if (isBluetoothOutput) 6.2f else 4.2f
+            return (mudTrim + bodyClarityLift + presenceLift + airLift).coerceIn(-4.0f, upperLimit)
         }
     }
 
@@ -834,23 +835,23 @@ class BassEngine(
                     ) {
                         runCatching {
                             val vScale = if (targetVocalClarityEnabled) boost01 else 0f
-                            // On Bluetooth speakers, bloom deep sub-bass strongly at 54 Hz AFTER the limiter
-                            // so bass dominates physically while Post-EQ carves mud and lifts crisp vocal clarity.
-                            val postSubFreq = if (btSpeaker) 54f else 95f
+                            // On Bluetooth speakers, anchor Post-EQ sub bloom ultra-deep at 48 Hz,
+                            // carve 280 Hz mud aggressively, and lift vocals + instruments clearly above the bass.
+                            val postSubFreq = if (btSpeaker) 48f else 95f
                             val postSubDb = when {
-                                btSpeaker && gsMode -> 6.5f * boost01
-                                btSpeaker && deepMode -> 5.0f * boost01
-                                btSpeaker -> 2.8f * boost01
+                                btSpeaker && gsMode -> 7.0f * boost01
+                                btSpeaker && deepMode -> 5.6f * boost01
+                                btSpeaker -> 3.2f * boost01
                                 gsMode -> 5.4f * boost01
                                 deepMode -> 4.2f * boost01
                                 else -> 2.4f * boost01
                             }
-                            val mudFreq = if (btSpeaker) 300f else 380f
-                            val mudCut = if (btSpeaker) -2.5f * vScale else -1.4f * vScale
-                            val presenceFreq = if (btSpeaker) 3350f else 4800f
-                            val presenceDb = if (btSpeaker) 4.4f * vScale else 3.3f * vScale
-                            val airFreq = if (btSpeaker) 11500f else 20000f
-                            val airDb = if (btSpeaker) 2.8f * vScale else 2.0f * vScale
+                            val mudFreq = if (btSpeaker) 280f else 380f
+                            val mudCut = if (btSpeaker) -3.4f * vScale else -1.4f * vScale
+                            val presenceFreq = if (btSpeaker) 3150f else 4800f
+                            val presenceDb = if (btSpeaker) 6.0f * vScale else 3.3f * vScale
+                            val airFreq = if (btSpeaker) 10800f else 20000f
+                            val airDb = if (btSpeaker) 4.0f * vScale else 2.0f * vScale
                             dp.setPostEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, postSubFreq, postSubDb))
                             dp.setPostEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, mudFreq, mudCut))
                             dp.setPostEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, presenceFreq, presenceDb))
@@ -969,16 +970,18 @@ class BassEngine(
                     val levelRange = eq.bandLevelRange
                     val minMb = levelRange[0].toInt()
                     val maxMb = levelRange[1].toInt()
-                    // Preserve a massive +10 dB bass-over-mid dominance on 5-band Equalizers so bass slams
-                    // hard instead of mids/treble rising to +12 dB and canceling out the bass boost.
+                    // Keep Band 0 (30..120 Hz) pinning full +15 dB for deep dominating sub-bass, cap Band 1
+                    // (120..460 Hz) at 9.0 dB so upper-bass bloat stops masking singers, and lift mids/vocals/air
+                    // so voices and instruments stay loud, clear, and separated over huge bass.
                     val cleanVolumeLiftDb = if (btSpeaker) {
-                        (boost01 * 1.4f) + (extraGainDb * 0.16f) + (if (gsMode) 0.4f else 0f)
+                        (boost01 * 2.2f) + (extraGainDb * 0.22f) + (if (gsMode) 0.4f else 0f)
                     } else {
                         (boost01 * 2.2f) + (extraGainDb * 0.45f) + (if (gsMode) 0.6f else 0f)
                     }
                     val maxBassBandDb = 15.0f
-                    val maxMidBandDb = if (btSpeaker) 7.2f else 12.5f
-                    val maxVocalAirDb = if (btSpeaker) 8.4f else 12.5f
+                    val maxUpperBassBandDb = if (btSpeaker) 9.0f else 15.0f
+                    val maxMidBandDb = if (btSpeaker) 9.6f else 12.5f
+                    val maxVocalAirDb = if (btSpeaker) 11.6f else 12.5f
 
                     for (b in 0 until numBands) {
                         val rangeHz = eq.getBandFreqRange(b.toShort())
@@ -1003,10 +1006,12 @@ class BassEngine(
                         val eqDb = if (targetUserEqEnabled) {
                             sampleUserEqForBand(bandMinHz, bandMaxHz)
                         } else 0f
-                        val extraScale = if (btSpeaker) 0.45f else 0.55f
+                        val extraScale = if (btSpeaker) (if (bandMinHz >= 100f) 0.22f else 0.45f) else 0.55f
                         val isVocalOrAir = bandMinHz >= 1600f
+                        val isUpperBass = bandMinHz >= 100f && bandMinHz < 420f
                         val totalDb = if (bassDb > 1.0f) {
-                            (bassDb + vocalDeltaDb + eqDb + (extraGainDb * extraScale)).coerceIn(-6.0f, maxBassBandDb)
+                            val cap = if (isUpperBass) maxUpperBassBandDb else maxBassBandDb
+                            (bassDb + vocalDeltaDb + eqDb + (extraGainDb * extraScale)).coerceIn(-6.0f, cap)
                         } else if (isVocalOrAir) {
                             (bassDb + vocalDeltaDb + eqDb + cleanVolumeLiftDb).coerceIn(-6.0f, maxVocalAirDb)
                         } else {
@@ -1129,9 +1134,9 @@ class BassEngine(
         } else 0f
         val preBass = if (targetEnabled) {
             when {
-                targetBluetoothSpeaker && gsMode -> 20.5f * boost
-                targetBluetoothSpeaker && deepMode -> 18.5f * boost
-                targetBluetoothSpeaker -> 12.5f * boost
+                targetBluetoothSpeaker && gsMode -> 21.5f * boost
+                targetBluetoothSpeaker && deepMode -> 19.5f * boost
+                targetBluetoothSpeaker -> 13.0f * boost
                 gsMode -> 18.5f * boost
                 deepMode -> 16.5f * boost
                 else -> 9.0f * boost

@@ -118,7 +118,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             else -> 5.0f
         }
         val defaultCenterHz = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 44f
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 40f
             OutputDeviceType.BLUETOOTH_HEADPHONES -> 48f
             else -> 65f
         }
