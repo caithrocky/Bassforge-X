@@ -30,6 +30,9 @@ class AudioVisualizer(context: Context) {
     val frame: StateFlow<VisualizerFrame> = _frame.asStateFlow()
 
     private val smoothedBands = FloatArray(24)
+    private var lastWaveEmitMs: Long = 0L
+    private var lastFftEmitMs: Long = 0L
+    private var lastTelemetryEmitMs: Long = 0L
 
     private var androidVisualizer: Visualizer? = null
     private var isExternalCaptureEnabled = true
@@ -77,7 +80,10 @@ class AudioVisualizer(context: Context) {
                             waveformBytes: ByteArray?,
                             samplingRate: Int
                         ) {
-                            if (waveformBytes == null || waveformBytes.isEmpty()) return
+                            if (waveformBytes == null || waveformBytes.isEmpty() || !isUiForeground) return
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastWaveEmitMs < 40L) return
+                            lastWaveEmitMs = now
                             val step = max(1, waveformBytes.size / 64)
                             var peak = 1e-4
                             val wave = List(64) { i ->
@@ -99,11 +105,14 @@ class AudioVisualizer(context: Context) {
                                     VisualizerSource.IDLE
                                 }
                             )
-                            onTelemetrySample?.invoke(
-                                cur.bassLevel,
-                                db,
-                                active || cur.bassLevel > 0.03f
-                            )
+                            if (now - lastTelemetryEmitMs >= 150L) {
+                                lastTelemetryEmitMs = now
+                                onTelemetrySample?.invoke(
+                                    cur.bassLevel,
+                                    db,
+                                    active || cur.bassLevel > 0.03f
+                                )
+                            }
                         }
 
                         override fun onFftDataCapture(
@@ -112,6 +121,9 @@ class AudioVisualizer(context: Context) {
                             samplingRate: Int
                         ) {
                             if (fft == null || fft.size < 4 || !isUiForeground) return
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastFftEmitMs < 40L) return
+                            lastFftEmitMs = now
                             // Android Visualizer passes samplingRate in milliHertz (e.g. 48000000 -> 48000 Hz)
                             val sampleRateHz = if (samplingRate > 200_000) {
                                 (samplingRate / 1000.0).coerceIn(8000.0, 192000.0)
@@ -166,16 +178,19 @@ class AudioVisualizer(context: Context) {
                                     VisualizerSource.IDLE
                                 }
                             )
-                            val totalEnergy = (bassLevel + midLevel + trebleLevel).coerceAtLeast(0.01f)
-                            val bassDominance = ((bassLevel / totalEnergy) * 1.45f).coerceIn(0f, 1f)
-                            onTelemetrySample?.invoke(
-                                max(bassLevel, bassDominance),
-                                cur.outputLevelDb,
-                                active || cur.outputLevelDb > -48f
-                            )
+                            if (now - lastTelemetryEmitMs >= 150L) {
+                                lastTelemetryEmitMs = now
+                                val totalEnergy = (bassLevel + midLevel + trebleLevel).coerceAtLeast(0.01f)
+                                val bassDominance = ((bassLevel / totalEnergy) * 1.45f).coerceIn(0f, 1f)
+                                onTelemetrySample?.invoke(
+                                    max(bassLevel, bassDominance),
+                                    cur.outputLevelDb,
+                                    active || cur.outputLevelDb > -48f
+                                )
+                            }
                         }
                     },
-                    Visualizer.getMaxCaptureRate() / 2,
+                    (Visualizer.getMaxCaptureRate() / 2).coerceAtMost(20000),
                     true,
                     true
                 )

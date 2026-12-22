@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
 
 /**
@@ -50,6 +52,10 @@ import kotlinx.coroutines.launch
 class BassForgeContainer(context: Context) {
     private val appContext = context.applicationContext
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audioDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "BassForgeAudioWorker").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val audioScope = CoroutineScope(SupervisorJob() + audioDispatcher)
 
     // 1. Persistence & Settings
     val database = BassForgeDatabase.getInstance(appContext)
@@ -66,7 +72,7 @@ class BassForgeContainer(context: Context) {
     // 3. Hardware, Routing, Compatibility, Bluetooth, Visualizer
     val audioRoutingManager = AudioRoutingManager(appContext)
     val bluetoothManager = BluetoothManager(appContext, audioRoutingManager)
-    val bassEngine = BassEngine(appScope)
+    val bassEngine = BassEngine(audioScope)
     val audioCompatibilityManager = AudioCompatibilityManager(bassEngine)
     val audioVisualizer = AudioVisualizer(appContext)
     private var appSessionReceiver: AudioSessionReceiver? = null
@@ -336,7 +342,7 @@ class BassForgeContainer(context: Context) {
             liveVisActive = active
             liveVisTimestampMs = android.os.SystemClock.elapsedRealtime()
             val now = liveVisTimestampMs
-            if (now - lastTelemetryUpdateMs >= 65L) {
+            if (now - lastTelemetryUpdateMs >= 150L) {
                 lastTelemetryUpdateMs = now
                 pushProtectionTelemetry()
             }
@@ -708,23 +714,40 @@ class BassForgeContainer(context: Context) {
         ensureForegroundServiceIfEnabled()
     }
 
+    @Volatile
+    private var pendingExternalSync = false
+
     fun syncExternalEffectsIfNeeded() {
         val activeRoute = audioRoutingManager.activeDevice.value
         val isBtOutput = activeRoute.isBluetooth || bluetoothManager.state.value.isA2dpConnected
         val isBtSpeaker = activeRoute.deviceType == com.example.domain.model.OutputDeviceType.BLUETOOTH_SPEAKER ||
             (isBtOutput && activeRoute.deviceType != com.example.domain.model.OutputDeviceType.BLUETOOTH_HEADPHONES)
         bassDspProcessor.setBluetoothSpeakerMode(isBtSpeaker)
-        lastSyncTelemetry = audioCompatibilityManager.syncExternalEffects(
-            bassState = bassDspProcessor.state.value,
-            eqState = equalizerProcessor.state.value,
-            volumeState = volumeEnhancementEngine.state.value,
-            protectionConfig = speakerProtectionEngine.config.value,
-            isBluetoothOutput = isBtOutput,
-            compatibilityEqualizerMode = compatibilitySafeModeCached,
-            isBluetoothSpeaker = isBtSpeaker
-        )
-        lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
-        pushProtectionTelemetry()
+
+        // Dispatch all AudioFlinger Binder IPC onto the single-thread background audio worker
+        // so dragging sliders, toggling modes, or switching tabs never stalls the UI thread.
+        pendingExternalSync = true
+        if (externalSyncJob?.isActive == true) return
+        externalSyncJob = audioScope.launch {
+            while (pendingExternalSync) {
+                pendingExternalSync = false
+                val route = audioRoutingManager.activeDevice.value
+                val btOut = route.isBluetooth || bluetoothManager.state.value.isA2dpConnected
+                val btSpk = route.deviceType == com.example.domain.model.OutputDeviceType.BLUETOOTH_SPEAKER ||
+                    (btOut && route.deviceType != com.example.domain.model.OutputDeviceType.BLUETOOTH_HEADPHONES)
+                lastSyncTelemetry = audioCompatibilityManager.syncExternalEffects(
+                    bassState = bassDspProcessor.state.value,
+                    eqState = equalizerProcessor.state.value,
+                    volumeState = volumeEnhancementEngine.state.value,
+                    protectionConfig = speakerProtectionEngine.config.value,
+                    isBluetoothOutput = btOut,
+                    compatibilityEqualizerMode = compatibilitySafeModeCached,
+                    isBluetoothSpeaker = btSpk
+                )
+                lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
+                pushProtectionTelemetry()
+            }
+        }
     }
 
     private fun pushProtectionTelemetry() {
@@ -769,13 +792,32 @@ class BassForgeContainer(context: Context) {
 
     private fun scheduleExternalEffectsSync() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastExternalSyncMs >= 45L) {
-            externalSyncJob?.cancel()
+        if (now - lastExternalSyncMs >= 50L) {
             syncExternalEffectsIfNeeded()
-        } else if (externalSyncJob?.isActive != true) {
-            externalSyncJob = appScope.launch {
-                delay(45L)
-                syncExternalEffectsIfNeeded()
+        } else {
+            pendingExternalSync = true
+            if (externalSyncJob?.isActive != true) {
+                externalSyncJob = audioScope.launch {
+                    delay(50L)
+                    while (pendingExternalSync) {
+                        pendingExternalSync = false
+                        val route = audioRoutingManager.activeDevice.value
+                        val btOut = route.isBluetooth || bluetoothManager.state.value.isA2dpConnected
+                        val btSpk = route.deviceType == com.example.domain.model.OutputDeviceType.BLUETOOTH_SPEAKER ||
+                            (btOut && route.deviceType != com.example.domain.model.OutputDeviceType.BLUETOOTH_HEADPHONES)
+                        lastSyncTelemetry = audioCompatibilityManager.syncExternalEffects(
+                            bassState = bassDspProcessor.state.value,
+                            eqState = equalizerProcessor.state.value,
+                            volumeState = volumeEnhancementEngine.state.value,
+                            protectionConfig = speakerProtectionEngine.config.value,
+                            isBluetoothOutput = btOut,
+                            compatibilityEqualizerMode = compatibilitySafeModeCached,
+                            isBluetoothSpeaker = btSpk
+                        )
+                        lastExternalSyncMs = android.os.SystemClock.elapsedRealtime()
+                        pushProtectionTelemetry()
+                    }
+                }
             }
         }
     }

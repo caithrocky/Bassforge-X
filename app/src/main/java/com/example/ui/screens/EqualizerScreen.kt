@@ -270,7 +270,8 @@ fun EqualizerScreen(
         item {
             FrequencyResponseGraph(
                 evalMagnitudeDb = evalMagnitudeDb,
-                safeHighPassHz = safeHighPassHz
+                safeHighPassHz = safeHighPassHz,
+                curveKey = eqState
             )
         }
 

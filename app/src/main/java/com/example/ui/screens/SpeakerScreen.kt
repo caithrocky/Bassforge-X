@@ -52,6 +52,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -247,7 +249,8 @@ fun SpeakerScreen(
     bassState: BassEngineState,
     volumeState: VolumeEngineState,
     protectionTelemetry: ProtectionTelemetry,
-    visualizerFrame: VisualizerFrame,
+    visualizerFrame: VisualizerFrame = VisualizerFrame(),
+    visualizerFrameFlow: StateFlow<VisualizerFrame>? = null,
     activeDevice: AudioDeviceSnapshot,
     externalMediaState: ExternalMediaSessionState,
     calibrationState: CalibrationState,
@@ -275,46 +278,49 @@ fun SpeakerScreen(
 
     var viewMode by remember { mutableStateOf(SpeakerViewMode.COMPARE) }
 
+    val sysVolPercent = if (volumeState.systemVolumeMax > 0) {
+        ((volumeState.systemVolumeCurrent.toFloat() / volumeState.systemVolumeMax.toFloat()) * 100f).roundToInt()
+    } else 0
+
+    // Keep fallback frame for header pill without forcing the entire LazyColumn & sliders to recompose on every FFT tick
+    val liveFrameState = visualizerFrameFlow?.collectAsStateWithLifecycle()
+
+    val activeFrame = liveFrameState?.value ?: visualizerFrame
     val physics = remember(
         bassState,
         volumeState,
         protectionTelemetry,
-        visualizerFrame,
+        activeFrame,
         calibrationState
     ) {
         SpeakerExcursionPhysics.compute(
             bassState = bassState,
             volumeState = volumeState,
             protectionTelemetry = protectionTelemetry,
-            visualizerFrame = visualizerFrame,
+            visualizerFrame = activeFrame,
             calibrationState = calibrationState
         )
     }
-
     val animBeforeBass by animateFloatAsState(
         targetValue = physics.beforeBass01,
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
         label = "beforeBassCone"
     )
     val animAfterBass by animateFloatAsState(
         targetValue = physics.afterBass01,
-        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
         label = "afterBassCone"
     )
     val animBeforeVocal by animateFloatAsState(
         targetValue = physics.beforeVocal01,
-        animationSpec = tween(durationMillis = 50, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
         label = "beforeVocalCone"
     )
     val animAfterVocal by animateFloatAsState(
         targetValue = physics.afterVocal01,
-        animationSpec = tween(durationMillis = 50, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
         label = "afterVocalCone"
     )
-
-    val sysVolPercent = if (volumeState.systemVolumeMax > 0) {
-        ((volumeState.systemVolumeCurrent.toFloat() / volumeState.systemVolumeMax.toFloat()) * 100f).roundToInt()
-    } else 0
 
     LazyColumn(
         modifier = Modifier
@@ -648,7 +654,7 @@ fun SpeakerScreen(
                         strokeWidth = 1.dp.toPx()
                     )
 
-                    val wave = visualizerFrame.waveform
+                    val wave = activeFrame.waveform
                     val hasWave = wave.size > 4 && physics.isLiveSignal
 
                     val beforePath = Path()

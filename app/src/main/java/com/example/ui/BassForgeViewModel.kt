@@ -48,15 +48,17 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
     fun refreshSystemTelemetry() {
-        container.volumeEnhancementEngine.refreshSystemVolume()
-        container.bluetoothManager.refreshState()
-        container.audioRoutingManager.refreshDevices(
-            bluetoothState.value.connectedDeviceName,
-            bluetoothState.value.connectedDeviceAddress
-        )
-        container.mediaSessionManager.refreshSessions()
-        container.audioCompatibilityManager.refreshCapabilities()
-        container.refreshExternalVisualizer()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            container.volumeEnhancementEngine.refreshSystemVolume()
+            container.bluetoothManager.refreshState()
+            container.audioRoutingManager.refreshDevices(
+                bluetoothState.value.connectedDeviceName,
+                bluetoothState.value.connectedDeviceAddress
+            )
+            container.mediaSessionManager.refreshSessions()
+            container.audioCompatibilityManager.refreshCapabilities()
+            container.refreshExternalVisualizer()
+        }
     }
 
     // --- Bass Engine ---

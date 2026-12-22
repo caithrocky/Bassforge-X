@@ -59,6 +59,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,7 +125,8 @@ fun HomeScreen(
     bluetoothState: BluetoothConnectionState,
     activeDevice: AudioDeviceSnapshot,
     compatibilityReport: AudioCompatibilityReport,
-    visualizerFrame: VisualizerFrame,
+    visualizerFrame: VisualizerFrame = VisualizerFrame(),
+    visualizerFrameFlow: StateFlow<VisualizerFrame>? = null,
     externalMediaState: ExternalMediaSessionState,
     hasRecordAudioPermission: Boolean = true,
     onToggleBass: (Boolean) -> Unit,
@@ -578,7 +581,9 @@ fun HomeScreen(
         // 4. Detected Media Transport Plate
         item {
             val homeContext = LocalContext.current
-            val overlayReady = PhantomCapabilityProbe.canDrawOverlays(homeContext)
+            val overlayReady = remember(homeContext, externalMediaState.hasActiveSession) {
+                PhantomCapabilityProbe.canDrawOverlays(homeContext)
+            }
 
             BassForgePanel(highlighted = externalMediaState.isPlaying) {
                 ConsoleSectionHeader(
@@ -1053,10 +1058,16 @@ fun HomeScreen(
             }
         }
 
-        // 7. Live Spectrum Analyzer
+        // 7. Live Spectrum Analyzer (isolated collection so FFT updates only recompose this item)
         item {
+            val liveFrame = if (visualizerFrameFlow != null) {
+                val collected by visualizerFrameFlow.collectAsStateWithLifecycle()
+                collected
+            } else {
+                visualizerFrame
+            }
             SpectrumVisualizerCard(
-                frame = visualizerFrame,
+                frame = liveFrame,
                 hasRecordAudioPermission = micGranted,
                 onRequestAudioVisualizerPermission = {
                     visualizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)

@@ -439,7 +439,8 @@ fun BassEngineScreen(
         item {
             FrequencyResponseGraph(
                 evalMagnitudeDb = evalMagnitudeDb,
-                safeHighPassHz = bassState.safeHighPassHz
+                safeHighPassHz = bassState.safeHighPassHz,
+                curveKey = bassState
             )
         }
 

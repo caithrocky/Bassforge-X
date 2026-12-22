@@ -803,8 +803,19 @@ private fun BandLevelBar(
 fun FrequencyResponseGraph(
     evalMagnitudeDb: (Double) -> Double,
     safeHighPassHz: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    curveKey: Any? = null
 ) {
+    val steps = 64
+    val dbRange = 24f
+    val sampledDb = androidx.compose.runtime.remember(curveKey, evalMagnitudeDb, safeHighPassHz) {
+        FloatArray(steps + 1) { i ->
+            val t = i.toFloat() / steps
+            val freq = 20.0 * (20000.0 / 20.0).pow(t.toDouble())
+            evalMagnitudeDb(freq).toFloat().coerceIn(-dbRange, dbRange)
+        }
+    }
+
     StudioOpenSection(
         title = "TRANSFER RESPONSE",
         accentColor = CyanGlow,
@@ -826,7 +837,6 @@ fun FrequencyResponseGraph(
                 .border(1.dp, CardBorder, RoundedCornerShape(6.dp))
         ) {
             val midY = size.height / 2f
-            val dbRange = 24f
 
             listOf(0f, 12f, -12f).forEach { db ->
                 val y = midY - (db / dbRange) * (size.height * 0.44f)
@@ -858,13 +868,11 @@ fun FrequencyResponseGraph(
                 strokeWidth = 1.dp.toPx()
             )
 
-            val steps = 96
             val linePath = Path()
             val fillPath = Path()
             for (i in 0..steps) {
                 val t = i.toFloat() / steps
-                val freq = 20.0 * (20000.0 / 20.0).pow(t.toDouble())
-                val db = evalMagnitudeDb(freq).toFloat().coerceIn(-dbRange, dbRange)
+                val db = sampledDb[i]
                 val x = t * size.width
                 val y = midY - (db / dbRange) * (size.height * 0.44f)
                 if (i == 0) {

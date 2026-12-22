@@ -147,7 +147,6 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
     val savedProfiles by vm.savedProfiles.collectAsStateWithLifecycle()
     val compatibilityReport by vm.compatibilityReport.collectAsStateWithLifecycle()
     val bassEngineTelemetry by vm.bassEngineTelemetry.collectAsStateWithLifecycle()
-    val visualizerFrame by vm.visualizerFrame.collectAsStateWithLifecycle()
     val externalMediaState by vm.externalMediaState.collectAsStateWithLifecycle()
     val appSettings by vm.appSettings.collectAsStateWithLifecycle()
 
@@ -296,7 +295,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             bluetoothState = bluetoothState,
                             activeDevice = activeDevice,
                             compatibilityReport = compatibilityReport,
-                            visualizerFrame = visualizerFrame,
+                            visualizerFrameFlow = vm.visualizerFrame,
                             externalMediaState = externalMediaState,
                             hasRecordAudioPermission = vm.hasRecordAudioPermission(),
                             onToggleBass = vm::toggleBass,
@@ -360,7 +359,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             bassState = bassState,
                             volumeState = volumeState,
                             protectionTelemetry = protectionTelemetry,
-                            visualizerFrame = visualizerFrame,
+                            visualizerFrameFlow = vm.visualizerFrame,
                             activeDevice = activeDevice,
                             externalMediaState = externalMediaState,
                             calibrationState = calibrationState,

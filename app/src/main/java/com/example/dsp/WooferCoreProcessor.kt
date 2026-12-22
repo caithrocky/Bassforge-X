@@ -145,52 +145,51 @@ class WooferCoreProcessor {
         val m = maskingPressure.coerceIn(0.0, 1.0)
 
         val portFreq = when {
-            bt && gs -> 40.0
-            bt -> 46.0
-            gs -> 38.0
-            else -> 48.0
+            bt && gs -> 34.0
+            bt -> 38.0
+            gs -> 34.0
+            else -> 42.0
         }
         val portGain = when {
-            bt && gs -> 6.8 * b
-            bt -> 5.6 * b
-            gs -> 5.2 * b
-            else -> 3.8 * b
+            bt && gs -> 12.8 * b
+            bt -> 11.8 * b
+            gs -> 9.0 * b
+            else -> 6.8 * b
         }
 
         val kickFreq = when {
-            bt && gs -> 78.0
-            bt -> 86.0
-            else -> 88.0
+            bt && gs -> 72.0
+            bt -> 76.0
+            else -> 82.0
         }
         val kickGain = when {
-            bt && gs -> 4.6 * b
-            bt -> 4.0 * b
-            else -> 2.8 * b
+            bt && gs -> 8.0 * b
+            bt -> 7.5 * b
+            else -> 4.6 * b
         }
 
         // Dynamic crossover pocket deepens as sub energy threatens midrange clarity
-        val baseNotch = if (bt) -3.4 else -2.2
-        val dynamicNotch = -2.4 * m * (0.45 + 0.55 * p)
-        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-6.5, 0.0)
+        val baseNotch = if (bt) -4.0 else -2.4
+        val dynamicNotch = -2.6 * m * (0.45 + 0.55 * p)
+        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-7.0, 0.0)
 
-        // Far-field midrange body & vocal throw: always active on Bluetooth speakers for distance throw;
-        // on headphones/non-BT, dynamically coupled to bass masking pressure so solo vocal breaks stay natural.
+        // Far-field midrange body & vocal throw: slightly clearer voice articulation over heavier WooferCore bass
         val throwGate = if (bt) 1.0 else m
-        val midBase = if (bt) 2.2 else 0.0
-        val midDynamic = (2.6 * p + 1.4 * m * p) * throwGate
-        val midGain = ((midBase + midDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 6.2)
+        val midBase = if (bt) 2.6 else 0.0
+        val midDynamic = (2.8 * p + 1.4 * m * p) * throwGate
+        val midGain = ((midBase + midDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 6.8)
 
-        val vocalBase = if (bt) 2.6 else 0.0
-        val vocalDynamic = (3.4 * p + 1.8 * m * p) * throwGate
-        val vocalGain = ((vocalBase + vocalDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 7.8)
+        val vocalBase = if (bt) 3.2 else 0.0
+        val vocalDynamic = (3.6 * p + 1.9 * m * p) * throwGate
+        val vocalGain = ((vocalBase + vocalDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 8.6)
 
         // Air sheen gives crisp hi-hat and acoustic detail at listening distance
-        val airBase = if (bt) 2.2 else 0.0
-        val airDynamic = 2.4 * p * throwGate
-        val airGain = ((airBase + airDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 4.8)
+        val airBase = if (bt) 2.6 else 0.0
+        val airDynamic = 2.6 * p * throwGate
+        val airGain = ((airBase + airDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 5.4)
 
-        // Warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 175 Hz
-        val harmonicBlend = ((if (bt) 0.42 else 0.30) * b * (if (gs) 1.25 else 1.0)).coerceIn(0.0, 0.58)
+        // Lush warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 175 Hz
+        val harmonicBlend = ((if (bt) 0.68 else 0.44) * b * (if (gs) 1.24 else 1.0)).coerceIn(0.0, 0.80)
 
         return WooferCurveSpec(
             portFreqHz = portFreq,
@@ -277,9 +276,9 @@ class WooferCoreProcessor {
                 val subL = portExtractLp.processLeft(sL).coerceIn(-0.90, 0.90)
                 val subR = portExtractLp.processRight(sR).coerceIn(-0.90, 0.90)
 
-                // Even 2nd harmonic (warm box weight) + soft-saturated 3rd harmonic (audible woofer character from far)
-                val shapedL = 0.24 * subL * subL + 0.14 * tanh(1.6 * subL)
-                val shapedR = 0.24 * subR * subR + 0.14 * tanh(1.6 * subR)
+                // Even 2nd harmonic (rich warm box weight) + soft-saturated 3rd harmonic (iconic woofer authority)
+                val shapedL = 0.28 * subL * subL + 0.16 * tanh(1.7 * subL)
+                val shapedR = 0.28 * subR * subR + 0.16 * tanh(1.7 * subR)
 
                 dcBlockL = 0.9965 * dcBlockL + 0.0035 * shapedL
                 dcBlockR = 0.9965 * dcBlockR + 0.0035 * shapedR
