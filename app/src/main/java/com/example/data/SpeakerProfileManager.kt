@@ -105,7 +105,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
         deviceType: OutputDeviceType
     ): SpeakerProfile {
         val defaultIntensity = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 94
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 100
             OutputDeviceType.BLUETOOTH_HEADPHONES -> 82
             OutputDeviceType.WIRED_HEADPHONES -> 78
             OutputDeviceType.USB_AUDIO -> 78
@@ -113,15 +113,16 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             OutputDeviceType.UNKNOWN -> 78
         }
         val defaultGainDb = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 8.0f
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 12.0f
             OutputDeviceType.PHONE_SPEAKER -> 5.0f
             else -> 5.0f
         }
         val defaultCenterHz = when (deviceType) {
-            OutputDeviceType.BLUETOOTH_SPEAKER -> 48f
+            OutputDeviceType.BLUETOOTH_SPEAKER -> 44f
             OutputDeviceType.BLUETOOTH_HEADPHONES -> 48f
             else -> 65f
         }
+        val defaultVolumeBooster = if (deviceType == OutputDeviceType.BLUETOOTH_SPEAKER) 135 else 100
         return SpeakerProfile(
             deviceKey = deviceKey,
             deviceName = deviceName,
@@ -130,7 +131,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             bassProfile = BassProfile.DEEP_BASS,
             bassIntensityPercent = defaultIntensity,
             enhancedGainDb = defaultGainDb,
-            volumeBoosterPercent = 100,
+            volumeBoosterPercent = defaultVolumeBooster,
             normalGainPercent = 100,
             eqEnabled = false, // Equalizer strictly OFF by default
             eqPreset = EqPreset.FLAT,
@@ -139,17 +140,17 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             protectionConfig = ProtectionConfig(
                 limiterEnabled = true,
                 limiterCeilingDb = when (deviceType) {
-                    OutputDeviceType.BLUETOOTH_SPEAKER -> -0.9f
+                    OutputDeviceType.BLUETOOTH_SPEAKER -> -0.3f
                     OutputDeviceType.BLUETOOTH_HEADPHONES -> -0.8f
                     else -> -0.6f
                 },
                 compressionRatio = when (deviceType) {
-                    OutputDeviceType.BLUETOOTH_SPEAKER -> 2.8f
+                    OutputDeviceType.BLUETOOTH_SPEAKER -> 2.0f
                     OutputDeviceType.PHONE_SPEAKER -> 2.8f
                     else -> 2.4f
                 },
                 bassEnergyLimitRatio = when (deviceType) {
-                    OutputDeviceType.BLUETOOTH_SPEAKER -> 0.88f
+                    OutputDeviceType.BLUETOOTH_SPEAKER -> 0.94f
                     OutputDeviceType.PHONE_SPEAKER -> 0.78f
                     else -> 0.85f
                 }

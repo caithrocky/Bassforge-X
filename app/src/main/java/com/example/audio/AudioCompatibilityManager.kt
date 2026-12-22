@@ -96,7 +96,7 @@ class AudioCompatibilityManager(
                 attachedToSession = engineState.isActive && bassDesc != null,
                 notes = if (bassDesc != null) {
                     if (engineState.bluetoothOptimized) {
-                        "BT Speaker tuned: heavy deep punch (up to 800 Deep / 900 Ground Shaker) with clean A2DP headroom"
+                        "BT Speaker tuned: max sub punch (960 Deep / 1000 Ground Shaker) zero taper"
                     } else {
                         "Clean deep curve (up to 940 Deep / 1000 Ground Shaker)"
                     }
@@ -108,15 +108,15 @@ class AudioCompatibilityManager(
                 implementor = eqDesc?.implementor ?: "Not Present",
                 isAvailable = eqDesc != null,
                 attachedToSession = engineState.usingFallbackEqualizer,
-                notes = if (eqDesc != null) "$eqBandCount hardware bands; rhythm & vocal balanced" else "Hardware EQ absent in HAL"
+                notes = if (eqDesc != null) "$eqBandCount hardware bands; +15 dB dominating sub-bass + crisp vocals" else "Hardware EQ absent in HAL"
             ),
             EffectCapabilityItem(
                 name = "LoudnessEnhancer",
                 uuid = UUID_LOUDNESS.toString(),
                 implementor = loudDesc?.implementor ?: "Not Present",
                 isAvailable = loudDesc != null,
-                attachedToSession = false,
-                notes = if (loudDesc != null) "Available in HAL (bypassed on session 0 for clean volume headroom)" else "Not reported by HAL"
+                attachedToSession = engineState.usingDynamicsProcessing && loudDesc != null,
+                notes = if (loudDesc != null) "Active on explicit player sessions (up to +14 dB makeup; bypassed on session 0)" else "Not reported by HAL"
             ),
             EffectCapabilityItem(
                 name = "Audio Visualizer",
@@ -214,10 +214,10 @@ class AudioCompatibilityManager(
             bassState.activeProfile == BassProfile.CINEMA_BASS ||
             bassState.activeProfile == BassProfile.CLUB_BASS
         val normalLevel01 = (volumeState.volumeBoosterPercent.coerceIn(0, 100) / 100f)
-        val normalLevelLiftDb = normalLevel01 * (if (isBluetoothSpeaker) 4.2f else 4.2f)
+        val normalLevelLiftDb = normalLevel01 * (if (isBluetoothSpeaker) 5.5f else 4.2f)
         val boosterExtraDb = normalLevelLiftDb +
-            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * (if (isBluetoothSpeaker) 7.2f else 7.5f) +
-            (volumeState.enhancedGainDb * (if (isBluetoothSpeaker) 0.34f else 0.35f))
+            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * (if (isBluetoothSpeaker) 10.5f else 7.5f) +
+            (volumeState.enhancedGainDb * (if (isBluetoothSpeaker) 0.42f else 0.35f))
 
         val userFreqs = eqState.bandMode.frequenciesHz
         val userGains = FloatArray(userFreqs.size) { idx ->
@@ -235,7 +235,7 @@ class AudioCompatibilityManager(
             centerHz = bassState.centerHz,
             extraVolumeGainDb = boosterExtraDb,
             protectionEnabled = protectionConfig.limiterEnabled,
-            limiterThresholdDb = minOf(BassEngine.DEFAULT_LIMITER_THRESHOLD_DB, protectionConfig.limiterCeilingDb),
+            limiterThresholdDb = protectionConfig.limiterCeilingDb.coerceIn(-4.0f, -0.2f),
             userEqEnabled = eqState.isEnabled,
             userEqFreqsHz = userFreqs.toFloatArray(),
             userEqGainsDb = userGains,
@@ -250,18 +250,18 @@ class AudioCompatibilityManager(
         refreshCapabilities()
 
         val appliedBassDb = when {
-            isBluetoothSpeaker && bassState.groundShakerMode -> (17.6f + 12.2f) * boost01
-            isBluetoothSpeaker && isDeepProfile -> (15.6f + 10.2f) * boost01
-            isBluetoothSpeaker -> (10.4f + 6.0f) * boost01
+            isBluetoothSpeaker && bassState.groundShakerMode -> (20.5f + 15.0f) * boost01
+            isBluetoothSpeaker && isDeepProfile -> (18.5f + 12.8f) * boost01
+            isBluetoothSpeaker -> (12.5f + 7.8f) * boost01
             bassState.groundShakerMode -> (18.5f + 14.2f) * boost01
             isDeepProfile -> (16.5f + 12.5f) * boost01
             else -> (9.0f + 4.5f) * boost01
         }
         val bassLoad = (boost01 * when {
-            bassState.groundShakerMode -> if (isBluetoothSpeaker) 0.92f else 0.94f
-            isDeepProfile -> if (isBluetoothSpeaker) 0.86f else 0.88f
+            bassState.groundShakerMode -> if (isBluetoothSpeaker) 0.96f else 0.94f
+            isDeepProfile -> if (isBluetoothSpeaker) 0.92f else 0.88f
             else -> 0.72f
-        }).coerceIn(0.10f, 0.94f)
+        }).coerceIn(0.10f, 0.96f)
         return ExternalSyncTelemetry(
             appliedBoostDb = appliedBassDb + boosterExtraDb,
             configuredBassLoad = bassLoad,

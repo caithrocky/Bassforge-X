@@ -789,6 +789,9 @@ class BassForgeContainer(context: Context) {
     fun toggleBassEnabled(enabled: Boolean) {
         bassDspProcessor.setEnabled(enabled)
         equalizerProcessor.notifyBassEngineActive(enabled)
+        if (enabled && volumeEnhancementEngine.state.value.volumeBoosterPercent >= 100) {
+            volumeEnhancementEngine.setVolumeBoosterPercent(volumeEnhancementEngine.state.value.volumeBoosterPercent)
+        }
         appScope.launch {
             speakerProfileManager.saveCurrentProfileUpdate { it.copy(bassEnabled = enabled) }
         }
