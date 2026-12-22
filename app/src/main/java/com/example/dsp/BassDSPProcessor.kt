@@ -264,8 +264,8 @@ class BassDSPProcessor(
         val rawHarmonic = if (profile == BassProfile.CUSTOM_BASS) custom.harmonicDrive else profile.subHarmonicDrive
         val baseMudCut = when {
             profile == BassProfile.CUSTOM_BASS -> custom.mudCutDb
-            btSpk && gs -> -4.6f
-            btSpk && isDeep -> -3.6f
+            btSpk && gs -> -4.0f
+            btSpk && isDeep -> -3.4f
             btSpk -> -2.8f
             gs -> -2.8f
             isDeep -> -2.2f
@@ -337,14 +337,13 @@ class BassDSPProcessor(
         val bassRichness = ((trackedBassLoad - 0.35) / 0.45).coerceIn(0.0, 1.0)
         val vocalBoost = if (state.smartVocalClarity) {
             if (btSpk && bassRichness > 0.25) {
-                val gsLiveLift = if (gs && !wc) 1.0 else 0.0
-                (profile.vocalClarityBoostDb * 4.9 * bassRichness * (0.72 + 0.28 * intensity) + gsLiveLift).coerceIn(2.4, 7.8) +
+                (profile.vocalClarityBoostDb * 4.0 * bassRichness * (0.70 + 0.30 * intensity)).coerceIn(1.8, 6.2) +
                     if (state.nightMode) 0.8 else 0.0
             } else if (bassRichness > 0.35) {
-                (profile.vocalClarityBoostDb * 2.6 * bassRichness * (0.65 + 0.35 * intensity)).coerceIn(0.8, 3.6) +
+                (profile.vocalClarityBoostDb * 2.4 * bassRichness * (0.65 + 0.35 * intensity)).coerceIn(0.8, 3.2) +
                     if (state.nightMode) 0.8 else 0.0
             } else {
-                (if (btSpk) 2.2 else -1.3 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0)) +
+                (if (btSpk) 1.2 else -1.3 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0)) +
                     if (state.nightMode) 0.4 else 0.0
             }
         } else {
@@ -369,12 +368,8 @@ class BassDSPProcessor(
 
     private fun updateFiltersIfNeeded(eff: EffectiveDspParams) {
         val sr = sampleRateHz.toDouble()
-        val mudFreq = if (bluetoothSpeakerMode) 285.0 else 350.0
-        val vocalFreq = when {
-            bluetoothSpeakerMode && _state.value.groundShakerMode && !_state.value.wooferCoreEnabled -> 3250.0
-            bluetoothSpeakerMode -> 2900.0
-            else -> 3050.0
-        }
+        val mudFreq = if (bluetoothSpeakerMode) 290.0 else 350.0
+        val vocalFreq = if (bluetoothSpeakerMode) 2900.0 else 3050.0
         subsonicHpf.configure(BiquadType.HIGH_PASS, eff.hpfHz, sr, q = 0.7071, smoothTransition = true)
         lowShelf.configure(BiquadType.LOW_SHELF, eff.shelfFreqHz, sr, q = if (_state.value.groundShakerMode) 0.64 else 0.68, gainDb = eff.shelfGainDb, smoothTransition = true)
         subWeightPeak.configure(BiquadType.PEAKING, eff.subWeightFreqHz, sr, q = eff.softCurveQ, gainDb = eff.subWeightGainDb, smoothTransition = true)
@@ -538,12 +533,8 @@ class BassDSPProcessor(
         val st = _state.value
         if (!st.isEnabled) return 0.0
         val eff = effectiveParameters(st)
-        val mudFreq = if (bluetoothSpeakerMode) 285.0 else 350.0
-        val vocalFreq = when {
-            bluetoothSpeakerMode && st.groundShakerMode && !st.wooferCoreEnabled -> 3250.0
-            bluetoothSpeakerMode -> 2900.0
-            else -> 3050.0
-        }
+        val mudFreq = if (bluetoothSpeakerMode) 290.0 else 350.0
+        val vocalFreq = if (bluetoothSpeakerMode) 2900.0 else 3050.0
         val hpf = BiquadFilter().apply { configure(BiquadType.HIGH_PASS, eff.hpfHz, sampleRate, 0.7071) }
         val shelf = BiquadFilter().apply { configure(BiquadType.LOW_SHELF, eff.shelfFreqHz, sampleRate, if (st.groundShakerMode) 0.64 else 0.68, eff.shelfGainDb) }
         val subWeight = BiquadFilter().apply { configure(BiquadType.PEAKING, eff.subWeightFreqHz, sampleRate, eff.softCurveQ, eff.subWeightGainDb) }

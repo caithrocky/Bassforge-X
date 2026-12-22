@@ -153,9 +153,9 @@ class VolumeEnhancementEngine(
         val bufferRms = sqrt(sumSq / frameCount)
         rmsEnvelope = 0.96 * rmsEnvelope + 0.04 * bufferRms
 
-        // Auto Level Balancing (lifts quiet tracks toward target RMS 0.46 without cutting loud tracks)
+        // Auto Level Balancing (lifts quiet tracks toward target RMS 0.42 without cutting loud tracks)
         val targetAgc = if (st.autoLevelBalanceEnabled && rmsEnvelope > 0.004) {
-            (0.46 / rmsEnvelope).coerceIn(1.04, 2.45)
+            (0.42 / rmsEnvelope).coerceIn(0.98, 2.35)
         } else {
             1.0
         }
@@ -164,10 +164,10 @@ class VolumeEnhancementEngine(
         // Dynamic Loudness boost: lifts perceived fullness and loudness contour smoothly
         val systemRatio = st.systemVolumeCurrent.toDouble() / max(1, st.systemVolumeMax).toDouble()
         val loudnessFactor = if (st.dynamicLoudnessEnabled) {
-            val baseContourDb = 3.6
+            val baseContourDb = 2.8
             val lowVolExtraDb = (1.0 - systemRatio) * 3.5
             val quietPassageExtraDb = if (rmsEnvelope < 0.24) (0.24 - rmsEnvelope) * 14.0 else 0.0
-            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 7.8)) / 20.0)
+            10.0.pow(((baseContourDb + lowVolExtraDb + quietPassageExtraDb).coerceIn(0.0, 6.8)) / 20.0)
         } else {
             1.0
         }

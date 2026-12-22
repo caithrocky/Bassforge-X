@@ -168,7 +168,7 @@ class AudioCompatibilityManager(
                 engineState.bluetoothOptimized && engineState.usingWooferCore && engineState.usingMultiBandCompressor ->
                     "WooferCore 3-Way + 4-band MBC ($sessionLabel): ported woofer sub, 275 Hz crossover pocket, forward mids & far-field vocals."
                 engineState.bluetoothOptimized && engineState.usingWooferCore ->
-                    "WooferCore 3-Way active ($sessionLabel): ported woofer sub, 275 Hz crossover carve, warm studio mids & forward vocals."
+                    "WooferCore 3-Way active ($sessionLabel): +15 dB woofer sub, tight 6.5 dB crossover cap, strong mids & far-field vocal throw."
                 engineState.bluetoothOptimized && engineState.usingDynamicsProcessing ->
                     "BassEngine BT Speaker Tuned ($sessionLabel): 36–50 Hz heavy sub-bass + 295 Hz mud cut + crystal vocal clarity + A2DP limiter."
                 engineState.bluetoothOptimized ->
@@ -241,10 +241,10 @@ class AudioCompatibilityManager(
             bassState.activeProfile == BassProfile.CINEMA_BASS ||
             bassState.activeProfile == BassProfile.CLUB_BASS
         val normalLevel01 = (volumeState.volumeBoosterPercent.coerceIn(0, 100) / 100f)
-        val normalLevelLiftDb = normalLevel01 * (if (isBluetoothSpeaker) 6.8f else 4.6f)
+        val normalLevelLiftDb = normalLevel01 * (if (isBluetoothSpeaker) 5.5f else 4.2f)
         val boosterExtraDb = normalLevelLiftDb +
-            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * (if (isBluetoothSpeaker) 11.2f else 7.8f) +
-            (volumeState.enhancedGainDb * (if (isBluetoothSpeaker) 0.48f else 0.38f))
+            ((volumeState.volumeBoosterPercent - 100).coerceIn(0, 100) / 100f) * (if (isBluetoothSpeaker) 10.5f else 7.5f) +
+            (volumeState.enhancedGainDb * (if (isBluetoothSpeaker) 0.42f else 0.35f))
 
         val userFreqs = eqState.bandMode.frequenciesHz
         val userGains = FloatArray(userFreqs.size) { idx ->
