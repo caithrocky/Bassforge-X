@@ -221,18 +221,26 @@ class BassDspPipelineTest {
         val centerHz = 70f
 
         val inputGain = com.example.audio.BassEngine.computeInputGainDb(boost01)
-        assertEquals(-(9f * boost01 * 0.6f), inputGain, 0.001f)
+        assertEquals(-(5.2f * boost01), inputGain, 0.001f)
 
         val bands = com.example.audio.BassEngine.computePreEqBands(boost01, centerHz)
-        assertEquals(4, bands.size)
-        assertEquals(70f, bands[0].cutoffHz, 0.01f)
-        assertEquals(9f * boost01, bands[0].gainDb, 0.01f)
-        assertEquals(70f * 2.2f, bands[1].cutoffHz, 0.01f)
-        assertEquals(4.5f * boost01, bands[1].gainDb, 0.01f)
-        assertEquals(350f, bands[2].cutoffHz, 0.01f)
-        assertEquals(-1.5f * boost01, bands[2].gainDb, 0.01f)
-        assertEquals(20000f, bands[3].cutoffHz, 0.01f)
-        assertEquals(0f, bands[3].gainDb, 0.01f)
+        assertEquals(8, bands.size)
+        assertEquals(68f, bands[0].cutoffHz, 0.01f)
+        assertEquals(7.6f * boost01, bands[0].gainDb, 0.01f)
+        assertEquals(106f, bands[1].cutoffHz, 0.01f)
+        assertEquals(4.8f * boost01, bands[1].gainDb, 0.01f)
+        assertEquals(155f, bands[2].cutoffHz, 0.01f)
+        assertEquals(1.2f * boost01, bands[2].gainDb, 0.01f)
+        assertEquals(320f, bands[3].cutoffHz, 0.01f)
+        assertEquals(-1.4f * boost01, bands[3].gainDb, 0.01f)
+        assertEquals(1250f, bands[4].cutoffHz, 0.01f)
+        assertEquals(1.5f * boost01, bands[4].gainDb, 0.01f)
+        assertEquals(3600f, bands[5].cutoffHz, 0.01f)
+        assertEquals(1.8f * boost01, bands[5].gainDb, 0.01f)
+        assertEquals(8400f, bands[6].cutoffHz, 0.01f)
+        assertEquals(0.6f * boost01, bands[6].gainDb, 0.01f)
+        assertEquals(20000f, bands[7].cutoffHz, 0.01f)
+        assertEquals(1.1f * boost01, bands[7].gainDb, 0.01f)
 
         val bbMax = com.example.audio.BassEngine.computeBassBoostStrength(1.0f)
         assertEquals(600.toShort(), bbMax)
@@ -334,9 +342,10 @@ class BassDspPipelineTest {
         val stdBands = com.example.audio.BassEngine.computePreEqBands(boost01, 100f, groundShakerMode = false)
         val gsBands = com.example.audio.BassEngine.computePreEqBands(boost01, 100f, groundShakerMode = true)
 
-        assertTrue("Ground Shaker sub anchor (${gsBands[0].cutoffHz} Hz) must sit deep <= 48 Hz", gsBands[0].cutoffHz <= 48f)
+        assertTrue("Ground Shaker sub anchor (${gsBands[0].cutoffHz} Hz) must sit deep <= 52 Hz", gsBands[0].cutoffHz <= 52f)
         assertTrue("Ground Shaker main sub gain (${gsBands[0].gainDb} dB) must exceed standard (${stdBands[0].gainDb} dB)", gsBands[0].gainDb > stdBands[0].gainDb)
-        assertTrue("Ground Shaker 350Hz vocal clearance (${gsBands[2].gainDb} dB) must be deeper than standard (${stdBands[2].gainDb} dB)", gsBands[2].gainDb < stdBands[2].gainDb)
+        assertTrue("Ground Shaker sub (${gsBands[0].gainDb}) must beat upper bass (${gsBands[2].gainDb}) so tone stays deep not punchy", gsBands[0].gainDb > gsBands[2].gainDb + 6.0f)
+        assertTrue("Ground Shaker 320Hz mud clearance (${gsBands[3].gainDb} dB) must be deeper than standard (${stdBands[3].gainDb} dB)", gsBands[3].gainDb < stdBands[3].gainDb)
 
         val gsInputGain = com.example.audio.BassEngine.computeInputGainDb(boost01, groundShakerMode = true)
         assertTrue("Ground Shaker input headroom ($gsInputGain dB) must stay negative to prevent Bluetooth clipping", gsInputGain < -6.0f)
@@ -421,17 +430,34 @@ class BassDspPipelineTest {
             deepBassMode = true
         )
 
-        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit deep <= 44 Hz", deepBands[0].cutoffHz <= 44f)
-        assertTrue("Deep Bass sub lift (${deepBands[0].gainDb} dB) must be >= 16.0 dB", deepBands[0].gainDb >= 16.0f)
-        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit ultra-deep <= 34 Hz", gsBands[0].cutoffHz <= 34f)
+        val deepPost = com.example.audio.BassEngine.computePostEqBands(
+            boost01 = 1.0f,
+            groundShakerMode = false,
+            deepBassMode = true
+        )
+        val gsPost = com.example.audio.BassEngine.computePostEqBands(
+            boost01 = 1.0f,
+            groundShakerMode = true,
+            deepBassMode = true
+        )
+        assertTrue("Deep Bass anchor (${deepBands[0].cutoffHz} Hz) must sit deep <= 56 Hz", deepBands[0].cutoffHz <= 56f)
+        assertTrue("Deep Bass combined sub Pre+Post lift (${deepBands[0].gainDb + deepPost[0].gainDb} dB) must be >= 14.5 dB", deepBands[0].gainDb + deepPost[0].gainDb >= 14.5f)
+        assertTrue("Post-EQ must reinforce 52-84 Hz deep bass (${gsPost[1].gainDb} dB) instead of cutting it", gsPost[0].gainDb > 0f && gsPost[1].gainDb > 0f)
+        assertTrue("Ground Shaker anchor (${gsBands[0].cutoffHz} Hz) must sit ultra-deep <= 52 Hz", gsBands[0].cutoffHz <= 52f)
         assertTrue("Ground Shaker sub lift (${gsBands[0].gainDb} dB) must exceed Deep Bass", gsBands[0].gainDb > deepBands[0].gainDb)
         assertTrue("Ground Shaker sub band ($gsFallbackSub dB) must be deep yet <= 13.5 dB", gsFallbackSub in 10.5f..13.5f)
-        assertTrue("Ground Shaker vocal band ($gsFallbackVocal dB) must stay cleared < -1.0 dB", gsFallbackVocal < -1.0f)
-        assertEquals(940.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
-        assertEquals(1000.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
-        assertEquals(1000.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
-        assertEquals(920.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true, dynamicsActive = true))
+        assertTrue("Ground Shaker vocal mud band ($gsFallbackVocal dB) must stay cleared < -0.5 dB", gsFallbackVocal < -0.5f)
+        assertEquals(780.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, deepBassMode = true))
+        assertEquals(860.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true))
+        assertEquals(880.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true))
+        assertEquals(400.toShort(), com.example.audio.BassEngine.computeEffectiveBassBoostStrength(1.0f, groundShakerMode = true, isBluetoothOutput = true, dynamicsActive = true))
 
+        val midHarmonicLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
+            bandMinHz = 460f,
+            bandMaxHz = 1800f,
+            boost01 = 1.0f,
+            vocalClarityEnabled = true
+        )
         val presenceLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
             bandMinHz = 1800f,
             bandMaxHz = 7000f,
@@ -439,13 +465,14 @@ class BassDspPipelineTest {
             vocalClarityEnabled = true
         )
         val mudTrim = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
-            bandMinHz = 280f,
-            bandMaxHz = 420f,
+            bandMinHz = 240f,
+            bandMaxHz = 340f,
             boost01 = 1.0f,
             vocalClarityEnabled = true
         )
-        assertTrue("3600 Hz vocal band ($presenceLift dB) must lift cleanly >= +2.5 dB", presenceLift >= 2.5f)
-        assertTrue("340 Hz mud band ($mudTrim dB) must trim cleanly <= -0.8 dB", mudTrim <= -0.8f)
+        assertTrue("1kHz mid-harmonic voice band ($midHarmonicLift dB) must lift cleanly >= +2.0 dB", midHarmonicLift >= 2.0f)
+        assertTrue("3500 Hz vocal band ($presenceLift dB) must lift cleanly >= +3.5 dB", presenceLift >= 3.5f)
+        assertTrue("285 Hz mud band ($mudTrim dB) must trim cleanly <= -1.0 dB", mudTrim <= -1.0f)
         assertEquals(-0.8f, com.example.audio.BassEngine.DEFAULT_LIMITER_THRESHOLD_DB, 0.01f)
     }
 
@@ -576,24 +603,39 @@ class BassDspPipelineTest {
             deepBassMode = true,
             isBluetoothOutput = true
         )
-        assertTrue("BT Deep Bass anchor (${btDeepPre[0].cutoffHz} Hz) sits ultra-deep 36..44 Hz", btDeepPre[0].cutoffHz in 36f..44f)
-        assertTrue("BT Deep Bass rhythm body (${btDeepPre[1].cutoffHz} Hz) locks 78..98 Hz", btDeepPre[1].cutoffHz in 78f..98f)
-        assertTrue("BT Deep Bass gain (${btDeepPre[0].gainDb} dB) hits massive range 18.5..20.5 dB", btDeepPre[0].gainDb in 18.5f..20.5f)
-        assertTrue("BT Deep Bass anti-mud (${btDeepPre[2].gainDb} dB) scoops 290 Hz cleanly", btDeepPre[2].cutoffHz == 290f && btDeepPre[2].gainDb <= -3.4f)
+        val btDeepPost = com.example.audio.BassEngine.computePostEqBands(
+            boost01 = 1.0f,
+            groundShakerMode = false,
+            deepBassMode = true,
+            isBluetoothOutput = true
+        )
+        val btGsPost = com.example.audio.BassEngine.computePostEqBands(
+            boost01 = 1.0f,
+            groundShakerMode = true,
+            deepBassMode = true,
+            isBluetoothOutput = true
+        )
+        assertEquals(8, btDeepPre.size)
+        assertTrue("BT Deep Bass anchor (${btDeepPre[0].cutoffHz} Hz) sits deep 44..56 Hz", btDeepPre[0].cutoffHz in 44f..56f)
+        assertTrue("BT Deep Bass rhythm body (${btDeepPre[1].cutoffHz} Hz) locks 78..90 Hz", btDeepPre[1].cutoffHz in 78f..90f)
+        assertTrue("BT Deep Bass Pre+Post sub (${btDeepPre[0].gainDb + btDeepPost[0].gainDb} dB) stays strong 15.5..18.5 dB", (btDeepPre[0].gainDb + btDeepPost[0].gainDb) in 15.5f..18.5f)
+        assertTrue("BT Deep Bass anti-mud (${btDeepPre[3].gainDb} dB) scoops 320 Hz cleanly", btDeepPre[3].cutoffHz == 320f && btDeepPre[3].gainDb <= -2.2f)
+        assertTrue("BT Deep Bass mid harmonic (${btDeepPre[4].gainDb + btDeepPost[4].gainDb} dB) opens >= +3.5 dB", (btDeepPre[4].gainDb + btDeepPost[4].gainDb) >= 3.5f)
+        assertTrue("BT Deep Bass vocal clarity (${btDeepPre[5].gainDb + btDeepPost[5].gainDb} dB) opens >= +4.5 dB", (btDeepPre[5].gainDb + btDeepPost[5].gainDb) >= 4.5f)
 
-        assertTrue("BT Ground Shaker anchor (${btGsPre[0].cutoffHz} Hz) sits ultra-deep 30..38 Hz", btGsPre[0].cutoffHz in 30f..38f)
-        assertTrue("BT Ground Shaker gain (${btGsPre[0].gainDb} dB) exceeds Deep Bass and hits 20.5..22.5 dB", btGsPre[0].gainDb > btDeepPre[0].gainDb && btGsPre[0].gainDb in 20.5f..22.5f)
+        assertTrue("BT Ground Shaker anchor (${btGsPre[0].cutoffHz} Hz) sits ultra-deep 40..50 Hz", btGsPre[0].cutoffHz in 40f..50f)
+        assertTrue("BT Ground Shaker Pre+Post sub (${btGsPre[0].gainDb + btGsPost[0].gainDb} dB) exceeds Deep Bass", (btGsPre[0].gainDb + btGsPost[0].gainDb) > (btDeepPre[0].gainDb + btDeepPost[0].gainDb))
 
-        // Input headroom unlocks massive drive while keeping a cap <= 4.2 dB
+        // Input headroom unlocks massive drive while keeping a cap <= 2.4 dB so BT doesn't hard-limit vocals
         val btInputHeadroom = com.example.audio.BassEngine.computeInputGainDb(
             boost01 = 1.0f,
             extraVolumeGainDb = 19.5f,
             groundShakerMode = true,
             isBluetoothOutput = true
         )
-        assertTrue("BT input headroom ($btInputHeadroom dB) must stay capped <= 4.2 dB", btInputHeadroom <= 4.2f)
+        assertTrue("BT input headroom ($btInputHeadroom dB) must stay capped <= 2.4 dB", btInputHeadroom <= 2.4f)
 
-        // Fallback EQ dominates Band 0 at +15 dB and keeps 5-band punch (120..460 Hz) controlled so vocals cut through
+        // Fallback EQ anchors Band 0 deep >= 13.5 dB and keeps 5-band 120..460 Hz clean without mud overload
         val btBassBand = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 30f,
             bandMaxHz = 120f,
@@ -603,7 +645,7 @@ class BassDspPipelineTest {
             deepBassMode = true,
             isBluetoothOutput = true
         )
-        val bt5BandPunch = com.example.audio.BassEngine.computeFallbackBandGainDb(
+        val bt5BandMudControl = com.example.audio.BassEngine.computeFallbackBandGainDb(
             bandMinHz = 120f,
             bandMaxHz = 460f,
             boost01 = 1.0f,
@@ -612,7 +654,7 @@ class BassDspPipelineTest {
             deepBassMode = true,
             isBluetoothOutput = true
         )
-        val bt5BandMudTrim = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
+        val bt5BandVocalMudTrim = com.example.audio.BassEngine.computeFallbackVocalLiftDb(
             bandMinHz = 120f,
             bandMaxHz = 460f,
             boost01 = 1.0f,
@@ -648,11 +690,10 @@ class BassDspPipelineTest {
             vocalClarityEnabled = true,
             isBluetoothOutput = true
         )
-        assertEquals("BT sub-bass band must hit full +15.0 dB hardware ceiling", 15.0f, btBassBand, 0.01f)
-        assertTrue("BT 5-band punch (120..460 Hz) must stay controlled ($bt5BandPunch dB) so it doesn't mask vocals", bt5BandPunch in 4.0f..7.5f)
-        assertEquals("BT 5-band punch (120..460 Hz) must not get double-scooped by vocal mud trim", 0f, bt5BandMudTrim, 0.01f)
-        assertTrue("BT narrow mud band (250..340 Hz, $btMudBand dB) scoops cleanly < -3.0 dB", btMudBand < -3.0f)
-        assertTrue("BT instruments/body (460..1800 Hz, $btInstrumentLift dB) lift cleanly >= +2.2 dB", btInstrumentLift >= 2.2f)
+        assertTrue("BT sub-bass band ($btBassBand dB) must hit deep >= 13.5 dB", btBassBand >= 13.5f)
+        assertTrue("BT 5-band 120..460 Hz (${bt5BandMudControl + bt5BandVocalMudTrim} dB) clears mud gently (-4.0..-1.5 dB) without hollowing warm vocals", (bt5BandMudControl + bt5BandVocalMudTrim) in -4.0f..-1.5f)
+        assertTrue("BT narrow mud band (250..340 Hz, $btMudBand dB) scoops cleanly <= -1.4 dB", btMudBand <= -1.4f)
+        assertTrue("BT mid-harmonic voice/instruments (460..1800 Hz, $btInstrumentLift dB) lift cleanly >= +3.2 dB", btInstrumentLift >= 3.2f)
         assertTrue("BT vocal clarity ($btVocalLift dB) projects strongly >= +5.0 dB", btVocalLift >= 5.0f)
         assertTrue("BT rhythm air ($btAirLift dB) lifts cleanly >= +3.5 dB", btAirLift >= 3.5f)
 
@@ -693,9 +734,9 @@ class BassDspPipelineTest {
         val spec = woofer.computeCurveSpec()
         assertTrue("Ported woofer sub freq (${spec.portFreqHz} Hz) sits deep 38..50 Hz", spec.portFreqHz in 38.0..50.0)
         assertTrue("Ported woofer gain (${spec.portGainDb} dB) is strong >= 5.0 dB", spec.portGainDb >= 5.0)
-        assertTrue("Chest kick gain (${spec.chestKickGainDb} dB) is audible >= 3.5 dB", spec.chestKickGainDb >= 3.5)
-        assertTrue("Crossover notch (${spec.crossoverNotchDb} dB) carves 275 Hz cleanly <= -3.5 dB", spec.crossoverNotchHz == 275.0 && spec.crossoverNotchDb <= -3.5)
-        assertTrue("Mid body (${spec.midBodyGainDb} dB) lifts instruments & vocal tone >= 4.0 dB", spec.midBodyGainDb >= 4.0)
+        assertTrue("Chest kick gain (${spec.chestKickGainDb} dB) stays restrained <= 5.0 dB so sub depth dominates", spec.chestKickGainDb in 3.5..5.0)
+        assertTrue("Crossover notch (${spec.crossoverNotchDb} dB) carves 265 Hz cleanly <= -3.5 dB", spec.crossoverNotchHz == 265.0 && spec.crossoverNotchDb <= -3.5)
+        assertTrue("Mid body (${spec.midBodyGainDb} dB) lifts mid-harmonic voice >= 4.0 dB", spec.midBodyGainDb >= 4.0)
         assertTrue("Far-field vocal throw (${spec.vocalThrowGainDb} dB) projects strongly >= 5.5 dB", spec.vocalThrowGainDb >= 5.5)
         assertTrue("Open-air sheen (${spec.airSheenGainDb} dB) stays crisp >= 3.5 dB", spec.airSheenGainDb >= 3.5)
 
@@ -741,12 +782,12 @@ class BassDspPipelineTest {
         for (i in 1 until mbc.size) {
             assertTrue("MBC cutoffs must strictly ascend", mbc[i].cutoffHz > mbc[i - 1].cutoffHz)
         }
-        assertTrue("MBC Band 0 sub sustain >= +5 dB", mbc[0].postGainDb >= 5.0f)
-        assertTrue("MBC Band 1 crossover pocket negative", mbc[1].postGainDb < -1.5f)
-        assertTrue("MBC Band 2 mid body >= +4 dB", mbc[2].postGainDb >= 4.0f)
+        assertTrue("MBC Band 0 sub sustain <= 90 Hz and >= +5 dB", mbc[0].cutoffHz <= 90f && mbc[0].postGainDb >= 5.0f)
+        assertTrue("MBC Band 1 crossover pocket gentle negative", mbc[1].postGainDb < 0f && mbc[1].postGainDb >= -2.0f)
+        assertTrue("MBC Band 2 mid-harmonic voice >= +4 dB", mbc[2].postGainDb >= 4.0f)
         assertTrue("MBC Band 3 vocal throw >= +4.8 dB", mbc[3].postGainDb >= 4.8f)
 
-        // Verify BassEngine WooferCore Pre-EQ & 5-band Equalizer vocal/mid lifts beat standard mode
+        // Verify BassEngine WooferCore 8-band Pre-EQ, Post-EQ, & 5-band Equalizer mid-harmonic + vocal lifts beat standard mode
         val wooferPre = com.example.audio.BassEngine.computePreEqBands(
             boost01 = 1.0f,
             centerHz = 40f,
@@ -755,9 +796,20 @@ class BassDspPipelineTest {
             isBluetoothOutput = true,
             wooferCoreEnabled = true
         )
-        assertTrue("WooferCore GS Pre-EQ sub sits ultra-deep 28..36 Hz", wooferPre[0].cutoffHz in 28f..36f)
-        assertTrue("WooferCore GS Pre-EQ sub >= 22 dB", wooferPre[0].gainDb >= 22.0f)
-        assertTrue("WooferCore GS Pre-EQ 275 Hz crossover cut <= -5 dB", wooferPre[2].cutoffHz == 275f && wooferPre[2].gainDb <= -5.0f)
+        val wooferPost = com.example.audio.BassEngine.computePostEqBands(
+            boost01 = 1.0f,
+            groundShakerMode = true,
+            deepBassMode = true,
+            isBluetoothOutput = true,
+            wooferCoreEnabled = true,
+            wooferProjectionPercent = 90
+        )
+        assertEquals(8, wooferPre.size)
+        assertEquals(8, wooferPost.size)
+        assertTrue("WooferCore GS Pre-EQ sub sits ultra-deep <= 50 Hz", wooferPre[0].cutoffHz <= 50f)
+        assertTrue("WooferCore GS Pre-EQ sub >= 14 dB and stronger than upper bass", wooferPre[0].gainDb >= 14.0f && wooferPre[0].gainDb > wooferPre[2].gainDb + 10f)
+        assertTrue("WooferCore GS Pre-EQ 320 Hz crossover mud cut <= -2.8 dB", wooferPre[3].cutoffHz == 320f && wooferPre[3].gainDb <= -2.8f)
+        assertTrue("WooferCore Post-EQ sub+lowBass positive and 1250/3800Hz mid/vocal positive", wooferPost[0].gainDb >= 5.0f && wooferPost[1].gainDb >= 3.0f && wooferPost[4].gainDb >= 3.0f && wooferPost[5].gainDb >= 4.0f)
 
         val stdMidLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(460f, 1800f, 1.0f, true, isBluetoothOutput = true, wooferCoreEnabled = false)
         val wooferMidLift = com.example.audio.BassEngine.computeFallbackVocalLiftDb(460f, 1800f, 1.0f, true, isBluetoothOutput = true, wooferCoreEnabled = true, wooferProjectionPercent = 90)

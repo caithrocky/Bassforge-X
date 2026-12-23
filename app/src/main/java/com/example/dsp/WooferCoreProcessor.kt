@@ -145,62 +145,62 @@ class WooferCoreProcessor {
         val m = maskingPressure.coerceIn(0.0, 1.0)
 
         val portFreq = when {
-            bt && gs -> 34.0
-            bt -> 38.0
-            gs -> 34.0
+            bt && gs -> 36.0
+            bt -> 40.0
+            gs -> 36.0
             else -> 42.0
         }
         val portGain = when {
-            bt && gs -> 13.6 * b
-            bt -> 12.6 * b
-            gs -> 9.0 * b
-            else -> 6.8 * b
+            bt && gs -> 12.6 * b
+            bt -> 11.4 * b
+            gs -> 9.2 * b
+            else -> 7.0 * b
         }
 
         val kickFreq = when {
-            bt && gs -> 72.0
-            bt -> 76.0
-            else -> 82.0
+            bt && gs -> 66.0
+            bt -> 70.0
+            else -> 76.0
         }
         val kickGain = when {
-            bt && gs -> 8.4 * b
-            bt -> 7.8 * b
-            else -> 4.6 * b
+            bt && gs -> 4.8 * b
+            bt -> 4.2 * b
+            else -> 3.0 * b
         }
 
-        // Dynamic crossover pocket deepens as sub energy threatens midrange clarity
-        val baseNotch = if (bt) -4.5 else -2.4
-        val dynamicNotch = -2.8 * m * (0.45 + 0.55 * p)
-        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-7.6, 0.0)
+        // Dynamic crossover pocket trims 265 Hz mud without hollowing out warm chest harmonics
+        val baseNotch = if (bt) -3.2 else -1.8
+        val dynamicNotch = -2.0 * m * (0.45 + 0.55 * p)
+        val notchGain = (baseNotch * b + dynamicNotch * b).coerceIn(-5.4, 0.0)
 
-        // Slightly tucked mid body lets overpowering bass dominate while vocals remain clear and audible
-        val throwGate = if (bt) 1.0 else m
-        val midBase = if (bt) 2.1 else 0.0
-        val midDynamic = (2.8 * p + 1.4 * m * p) * throwGate
-        val midGain = ((midBase + midDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 6.4)
+        // Rich mid-harmonic voice body (980 Hz wide Q) + clear far-field vocal throw (3.0 kHz)
+        val throwGate = if (bt) 1.0 else (0.20 + 0.80 * m)
+        val midBase = if (bt) 2.6 else 1.4 * (0.45 + 0.55 * m)
+        val midDynamic = (2.8 * p + 1.2 * m * p) * throwGate
+        val midGain = ((midBase + midDynamic) * (0.45 + 0.55 * b)).coerceIn(0.0, 6.6)
 
-        val vocalBase = if (bt) 3.4 else 0.0
-        val vocalDynamic = (3.6 * p + 1.9 * m * p) * throwGate
-        val vocalGain = ((vocalBase + vocalDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 8.8)
+        val vocalBase = if (bt) 3.4 else 0.6 + 1.4 * m
+        val vocalDynamic = (3.4 * p + 1.5 * m * p) * throwGate
+        val vocalGain = ((vocalBase + vocalDynamic) * (0.45 + 0.55 * b)).coerceIn(0.0, 8.2)
 
         // Air sheen gives crisp hi-hat and acoustic detail at listening distance
-        val airBase = if (bt) 2.6 else 0.0
-        val airDynamic = 2.6 * p * throwGate
-        val airGain = ((airBase + airDynamic) * (0.35 + 0.65 * b)).coerceIn(0.0, 5.4)
+        val airBase = if (bt) 2.4 else 1.2
+        val airDynamic = 2.4 * p * throwGate
+        val airGain = ((airBase + airDynamic) * (0.45 + 0.55 * b)).coerceIn(0.0, 5.0)
 
-        // Lush warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 175 Hz
-        val harmonicBlend = ((if (bt) 0.70 else 0.44) * b * (if (gs) 1.24 else 1.0)).coerceIn(0.0, 0.82)
+        // Lush warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 165 Hz
+        val harmonicBlend = ((if (bt) 0.62 else 0.42) * b * (if (gs) 1.20 else 1.0)).coerceIn(0.0, 0.76)
 
         return WooferCurveSpec(
             portFreqHz = portFreq,
             portGainDb = portGain,
             chestKickFreqHz = kickFreq,
             chestKickGainDb = kickGain,
-            crossoverNotchHz = 275.0,
+            crossoverNotchHz = 265.0,
             crossoverNotchDb = notchGain,
-            midBodyHz = 1080.0,
+            midBodyHz = 980.0,
             midBodyGainDb = midGain,
-            vocalThrowHz = 3050.0,
+            vocalThrowHz = 3000.0,
             vocalThrowGainDb = vocalGain,
             airSheenHz = 9800.0,
             airSheenGainDb = airGain,
@@ -211,14 +211,14 @@ class WooferCoreProcessor {
 
     private fun updateFilters(spec: WooferCurveSpec) {
         val sr = sampleRateHz.toDouble()
-        portExtractLp.configure(BiquadType.LOW_PASS, 92.0, sr, q = 0.7071, smoothTransition = true)
-        harmBandHp.configure(BiquadType.HIGH_PASS, 46.0, sr, q = 0.7071, smoothTransition = true)
-        harmBandLp.configure(BiquadType.LOW_PASS, if (bluetoothSpeakerMode) 175.0 else 155.0, sr, q = 0.7071, smoothTransition = true)
+        portExtractLp.configure(BiquadType.LOW_PASS, 88.0, sr, q = 0.7071, smoothTransition = true)
+        harmBandHp.configure(BiquadType.HIGH_PASS, 44.0, sr, q = 0.7071, smoothTransition = true)
+        harmBandLp.configure(BiquadType.LOW_PASS, if (bluetoothSpeakerMode) 165.0 else 148.0, sr, q = 0.7071, smoothTransition = true)
 
-        enclosurePortPeak.configure(BiquadType.PEAKING, spec.portFreqHz, sr, q = 0.78, gainDb = spec.portGainDb, smoothTransition = true)
-        chestKickPeak.configure(BiquadType.PEAKING, spec.chestKickFreqHz, sr, q = 0.90, gainDb = spec.chestKickGainDb, smoothTransition = true)
+        enclosurePortPeak.configure(BiquadType.PEAKING, spec.portFreqHz, sr, q = 0.74, gainDb = spec.portGainDb, smoothTransition = true)
+        chestKickPeak.configure(BiquadType.PEAKING, spec.chestKickFreqHz, sr, q = 0.85, gainDb = spec.chestKickGainDb, smoothTransition = true)
         crossoverNotch.configure(BiquadType.PEAKING, spec.crossoverNotchHz, sr, q = 1.15, gainDb = spec.crossoverNotchDb, smoothTransition = true)
-        midBodyPeak.configure(BiquadType.PEAKING, spec.midBodyHz, sr, q = 0.80, gainDb = spec.midBodyGainDb, smoothTransition = true)
+        midBodyPeak.configure(BiquadType.PEAKING, spec.midBodyHz, sr, q = 0.72, gainDb = spec.midBodyGainDb, smoothTransition = true)
         vocalThrowPeak.configure(BiquadType.PEAKING, spec.vocalThrowHz, sr, q = 0.82, gainDb = spec.vocalThrowGainDb, smoothTransition = true)
         airSheenShelf.configure(BiquadType.HIGH_SHELF, spec.airSheenHz, sr, q = 0.70, gainDb = spec.airSheenGainDb, smoothTransition = true)
         dirty = false
@@ -318,10 +318,10 @@ class WooferCoreProcessor {
     fun magnitudeDbAt(freqHz: Double, sampleRate: Double = 48000.0): Double {
         if (!enabled || bassIntensity01 <= 0.005) return 0.0
         val spec = computeCurveSpec(dynamicMaskingPressure)
-        val port = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.portFreqHz, sampleRate, 0.78, spec.portGainDb) }
-        val kick = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.chestKickFreqHz, sampleRate, 0.90, spec.chestKickGainDb) }
+        val port = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.portFreqHz, sampleRate, 0.74, spec.portGainDb) }
+        val kick = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.chestKickFreqHz, sampleRate, 0.85, spec.chestKickGainDb) }
         val notch = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.crossoverNotchHz, sampleRate, 1.15, spec.crossoverNotchDb) }
-        val mid = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.midBodyHz, sampleRate, 0.80, spec.midBodyGainDb) }
+        val mid = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.midBodyHz, sampleRate, 0.72, spec.midBodyGainDb) }
         val vocal = BiquadFilter().apply { configure(BiquadType.PEAKING, spec.vocalThrowHz, sampleRate, 0.82, spec.vocalThrowGainDb) }
         val air = BiquadFilter().apply { configure(BiquadType.HIGH_SHELF, spec.airSheenHz, sampleRate, 0.70, spec.airSheenGainDb) }
 

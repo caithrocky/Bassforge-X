@@ -70,20 +70,17 @@ class BassEngine(
         var fallbackEqualizer: Equalizer? = null,
         var userEqualizer: Equalizer? = null,
         // Cached HAL state so continuous interpolation never spams redundant HAL resets
+        var eqBandCount: Int = 8,
+        var postEqEnabledInHal: Boolean = true,
         var lastDpEnabled: Boolean = false,
         var lastInputGainDb: Float = Float.NaN,
-        var lastBandCutoffs: FloatArray = FloatArray(4) { Float.NaN },
-        var lastBandGains: FloatArray = FloatArray(4) { Float.NaN },
+        var lastBandCutoffs: FloatArray = FloatArray(8) { Float.NaN },
+        var lastBandGains: FloatArray = FloatArray(8) { Float.NaN },
         var lastLimiterProtection: Boolean? = null,
         var lastLimiterThresholdDb: Float = Float.NaN,
         var lastLimiterPostGainDb: Float = Float.NaN,
-        var lastPostEqVocal: Boolean? = null,
-        var lastPostEqGs: Boolean? = null,
-        var lastPostEqDeep: Boolean? = null,
-        var lastPostEqBtSpeaker: Boolean? = null,
-        var lastPostEqWoofer: Boolean? = null,
-        var lastPostEqProj: Int = -1,
-        var lastPostEqBoost: Float = Float.NaN,
+        var lastPostBandCutoffs: FloatArray = FloatArray(8) { Float.NaN },
+        var lastPostBandGains: FloatArray = FloatArray(8) { Float.NaN },
         var mbcEnabledInHal: Boolean = false,
         var lastMbcWoofer: Boolean? = null,
         var lastMbcProj: Int = -1,
@@ -155,15 +152,15 @@ class BassEngine(
         const val VOCAL_CLEARANCE_HZ = 350f
         const val HIGH_SHELF_HOLD_HZ = 20000f
         const val DEFAULT_LIMITER_THRESHOLD_DB = -0.8f
-        const val LIMITER_ATTACK_MS = 2.5f
-        const val LIMITER_RELEASE_MS = 105.0f
-        const val GROUND_SHAKER_RELEASE_MS = 140.0f
-        const val LIMITER_RATIO = 2.8f
+        const val LIMITER_ATTACK_MS = 3.5f
+        const val LIMITER_RELEASE_MS = 145.0f
+        const val GROUND_SHAKER_RELEASE_MS = 175.0f
+        const val LIMITER_RATIO = 3.2f
 
         /**
-         * Headroom applied first before boosting low frequencies.
-         * Keeps Bluetooth A2DP SBC/AAC encoders safe from positive pre-clipping and prevents
-         * portable/home Bluetooth speaker limiters from pumping and ducking vocals.
+         * Headroom applied first before Pre-EQ sub-bass shaping.
+         * Prevents internal HAL clipping and Bluetooth A2DP/speaker DRC pumping so deep bass,
+         * mid-harmonic warmth, and vocals all stay open and loud.
          */
         fun computeInputGainDb(
             boost01: Float,
@@ -173,27 +170,33 @@ class BassEngine(
         ): Float {
             val b = boost01.coerceIn(0f, 1f)
             val baseHeadroom = when {
-                isBluetoothOutput && groundShakerMode -> -(4.2f * b * 0.50f)
-                isBluetoothOutput -> -(3.8f * b * 0.50f)
-                groundShakerMode -> -(11.0f * b * 0.60f)
-                else -> -(9.0f * b * 0.60f)
+                isBluetoothOutput && groundShakerMode -> -(4.8f * b)
+                isBluetoothOutput -> -(4.0f * b)
+                groundShakerMode -> -(6.8f * b)
+                else -> -(5.2f * b)
             }
             if (extraVolumeGainDb <= 0f) {
-                return baseHeadroom.coerceIn(-10.0f, 0f)
+                return baseHeadroom.coerceIn(-8.0f, 0f)
             }
-            val extraScale = 0.60f
-            val maxCap = if (isBluetoothOutput) 4.2f else 3.8f
-            return (baseHeadroom + extraVolumeGainDb * extraScale).coerceIn(-10.0f, maxCap)
+            val extraScale = 0.45f
+            val maxCap = if (isBluetoothOutput) 2.4f else 2.0f
+            return (baseHeadroom + extraVolumeGainDb * extraScale).coerceIn(-8.0f, maxCap)
         }
 
         /**
-         * Computes the 4 Pre-EQ bands in exact order:
-         * - Standard spec: centerHz (+9*b), centerHz*2.2 (+4.5*b), 350 Hz (-1.5*b), 20000 Hz (0 dB).
-         * - Bluetooth Speaker voicing: tuned to dominate JBL-class passive-radiator speakers
-         *   with massive ultra-deep sub anchor (40..48 Hz Deep, 34..42 Hz Ground Shaker), heavy punch body
-         *   (78..108 Hz), and clean 295 Hz anti-mud scoop.
-         * - Non-BT Deep/Ground Shaker: deeper headphone/sub anchor (<= 44 Hz / <= 34 Hz).
-         * Ensures strictly ascending frequencies for DynamicsProcessing.
+         * Computes strictly ascending upper-cutoff Pre-EQ bands for DynamicsProcessing.
+         * Remember: in Android DynamicsProcessing.Eq, cutoffHz is the UPPER edge of each band
+         * ([prevCutoff .. cutoffHz]).
+         *
+         * 8-band layout separates:
+         * - Band 0 (0..52 Hz): true deep sub-bass weight (stronger than low-bass for deep tone, not knock)
+         * - Band 1 (52..82 Hz): deep bass continuity
+         * - Band 2 (82..155 Hz): controlled upper-bass transition (avoids punchy 95-120 Hz thump)
+         * - Band 3 (155..320 Hz): surgical anti-mud scoop
+         * - Band 4 (320..1250 Hz): rich mid-harmonic voice & instrument warmth
+         * - Band 5 (1250..3600 Hz): clear lead vocal presence
+         * - Band 6 (3600..8400 Hz): smooth sibilance control
+         * - Band 7 (8400..20000 Hz): open air & harmonic sheen
          */
         fun computePreEqBands(
             boost01: Float,
@@ -201,75 +204,195 @@ class BassEngine(
             groundShakerMode: Boolean = false,
             deepBassMode: Boolean = false,
             isBluetoothOutput: Boolean = false,
-            wooferCoreEnabled: Boolean = false
+            wooferCoreEnabled: Boolean = false,
+            bandCount: Int = 8,
+            vocalClarityEnabled: Boolean = true
         ): List<PreEqBandSpec> {
             val b = boost01.coerceIn(0f, 1f)
-            val c = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> centerHz.coerceIn(28f, 34f)
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> centerHz.coerceIn(30f, 36f)
-                isBluetoothOutput && wooferCoreEnabled -> centerHz.coerceIn(32f, 38f)
-                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(30f, 38f)
-                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(36f, 44f)
-                isBluetoothOutput -> centerHz.coerceIn(38f, 18000f)
-                groundShakerMode -> minOf(centerHz, 34f).coerceIn(26f, 34f)
-                deepBassMode -> minOf(centerHz, 44f).coerceIn(30f, 44f)
-                else -> centerHz.coerceIn(20f, 18000f)
+            val v = if (vocalClarityEnabled || wooferCoreEnabled) b else 0f
+            val subEdgeHz = when {
+                groundShakerMode -> centerHz.coerceIn(44f, 52f)
+                deepBassMode || wooferCoreEnabled -> centerHz.coerceIn(48f, 56f)
+                else -> centerHz.coerceIn(50f, 68f)
             }
-            val band0Gain = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 30.5f * b
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 28.8f * b
-                isBluetoothOutput && wooferCoreEnabled -> 25.5f * b
-                isBluetoothOutput && groundShakerMode -> 22.5f * b
-                isBluetoothOutput && deepBassMode -> 20.5f * b
-                isBluetoothOutput -> 15.0f * b
-                groundShakerMode -> 19.5f * b
-                deepBassMode -> 17.5f * b
-                else -> 9.0f * b
+            val lowBassEdgeHz = when {
+                groundShakerMode -> (subEdgeHz + 30f).coerceIn(74f, 84f)
+                deepBassMode || wooferCoreEnabled -> (subEdgeHz + 32f).coerceIn(80f, 90f)
+                else -> (subEdgeHz + 38f).coerceIn(88f, 120f)
             }
-            val band1Freq = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> (c * 2.28f).coerceIn(66f, 82f)
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> (c * 2.18f).coerceIn(72f, 88f)
-                isBluetoothOutput && groundShakerMode -> (c * 2.25f).coerceIn(70f, 90f)
-                isBluetoothOutput && deepBassMode -> (c * 2.15f).coerceIn(78f, 98f)
-                groundShakerMode -> (c * 2.85f).coerceIn(c + 12f, 19500f)
-                deepBassMode -> (c * 2.45f).coerceIn(c + 12f, 19500f)
-                else -> (c * 2.2f).coerceIn(c + 10f, 19500f)
+            val subGain = when {
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 14.8f * b
+                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 14.0f * b
+                isBluetoothOutput && wooferCoreEnabled -> 13.0f * b
+                isBluetoothOutput && groundShakerMode -> 13.2f * b
+                isBluetoothOutput && deepBassMode -> 12.2f * b
+                isBluetoothOutput -> 9.6f * b
+                wooferCoreEnabled && groundShakerMode -> 13.0f * b
+                groundShakerMode -> 12.2f * b
+                deepBassMode -> 11.2f * b
+                else -> 7.6f * b
             }
-            val band1Gain = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 19.5f * b
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 18.8f * b
-                isBluetoothOutput && wooferCoreEnabled -> band0Gain * 0.75f
-                isBluetoothOutput && groundShakerMode -> 15.8f * b
-                isBluetoothOutput && deepBassMode -> 13.8f * b
-                isBluetoothOutput -> band0Gain * 0.62f
-                groundShakerMode -> 14.8f * b
-                deepBassMode -> 13.2f * b
-                else -> band0Gain * 0.5f
+            val lowBassGain = when {
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 9.8f * b
+                isBluetoothOutput && wooferCoreEnabled -> 9.2f * b
+                isBluetoothOutput && groundShakerMode -> 8.8f * b
+                isBluetoothOutput && deepBassMode -> 8.2f * b
+                groundShakerMode -> 8.2f * b
+                deepBassMode -> 7.6f * b
+                else -> 4.8f * b
             }
-            val band2Freq = when {
-                isBluetoothOutput && wooferCoreEnabled -> 275f
-                isBluetoothOutput -> 290f
-                else -> VOCAL_CLEARANCE_HZ
+            val upperBassGain = when {
+                wooferCoreEnabled -> 2.4f * b
+                groundShakerMode || deepBassMode -> 1.8f * b
+                else -> 1.2f * b
             }
-            val band2Gain = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> -6.4f * b
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> -5.8f * b
-                isBluetoothOutput && wooferCoreEnabled -> -5.2f * b
-                isBluetoothOutput && groundShakerMode -> -4.8f * b
-                isBluetoothOutput && deepBassMode -> -3.6f * b
-                isBluetoothOutput -> -2.8f * b
-                groundShakerMode -> -2.6f * b
-                deepBassMode -> -2.0f * b
-                else -> -1.5f * b
+            val mudCutGain = when {
+                wooferCoreEnabled && isBluetoothOutput -> -3.2f * b
+                wooferCoreEnabled -> -2.6f * b
+                isBluetoothOutput && groundShakerMode -> -3.0f * b
+                isBluetoothOutput -> -2.4f * b
+                groundShakerMode -> -2.4f * b
+                deepBassMode -> -1.9f * b
+                else -> -1.4f * b
+            }
+            val midHarmonicGain = when {
+                wooferCoreEnabled && isBluetoothOutput -> 3.0f * v
+                wooferCoreEnabled -> 2.4f * v
+                isBluetoothOutput -> 2.0f * v
+                else -> 1.5f * v
+            }
+            val vocalPresenceGain = when {
+                wooferCoreEnabled && isBluetoothOutput -> 3.6f * v
+                wooferCoreEnabled -> 2.8f * v
+                isBluetoothOutput -> 2.6f * v
+                else -> 1.8f * v
+            }
+            val sibilanceControlGain = if (wooferCoreEnabled) 1.0f * v else 0.6f * v
+            val airGain = when {
+                wooferCoreEnabled && isBluetoothOutput -> 2.4f * v
+                wooferCoreEnabled -> 1.8f * v
+                isBluetoothOutput -> 1.6f * v
+                else -> 1.1f * v
             }
 
-            val raw = listOf(
-                PreEqBandSpec(c, band0Gain),
-                PreEqBandSpec(band1Freq, band1Gain),
-                PreEqBandSpec(band2Freq, band2Gain),
-                PreEqBandSpec(HIGH_SHELF_HOLD_HZ, 0f)
-            )
+            val raw = when (bandCount) {
+                8 -> listOf(
+                    PreEqBandSpec(subEdgeHz, subGain),
+                    PreEqBandSpec(lowBassEdgeHz, lowBassGain),
+                    PreEqBandSpec(155f, upperBassGain),
+                    PreEqBandSpec(320f, mudCutGain),
+                    PreEqBandSpec(1250f, midHarmonicGain),
+                    PreEqBandSpec(3600f, vocalPresenceGain),
+                    PreEqBandSpec(8400f, sibilanceControlGain),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airGain)
+                )
+                6 -> listOf(
+                    PreEqBandSpec(subEdgeHz, subGain),
+                    PreEqBandSpec(lowBassEdgeHz, lowBassGain),
+                    PreEqBandSpec(315f, mudCutGain * 0.85f),
+                    PreEqBandSpec(1300f, midHarmonicGain),
+                    PreEqBandSpec(3800f, vocalPresenceGain),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airGain)
+                )
+                else -> listOf(
+                    PreEqBandSpec(lowBassEdgeHz.coerceIn(58f, 82f), (subGain * 0.72f + lowBassGain * 0.28f)),
+                    PreEqBandSpec(315f, mudCutGain * 0.75f),
+                    PreEqBandSpec(3600f, (midHarmonicGain * 0.45f + vocalPresenceGain * 0.55f)),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airGain)
+                )
+            }
+            return enforceAscendingCutoffs(raw)
+        }
 
+        /**
+         * Computes strictly ascending Post-EQ bands (after MBC) for final sub depth,
+         * mid-harmonic body, clear vocal presence, and open air without cutting 40-150 Hz bass.
+         */
+        fun computePostEqBands(
+            boost01: Float,
+            groundShakerMode: Boolean = false,
+            deepBassMode: Boolean = false,
+            isBluetoothOutput: Boolean = false,
+            wooferCoreEnabled: Boolean = false,
+            wooferProjectionPercent: Int = 85,
+            vocalClarityEnabled: Boolean = true,
+            bandCount: Int = 8
+        ): List<PreEqBandSpec> {
+            val b = boost01.coerceIn(0f, 1f)
+            val p = (wooferProjectionPercent / 100f).coerceIn(0f, 1f)
+            val v = if (vocalClarityEnabled || wooferCoreEnabled) b else 0f
+
+            val postSubDb = when {
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 6.0f * b
+                isBluetoothOutput && wooferCoreEnabled -> 5.4f * b
+                isBluetoothOutput && groundShakerMode -> 5.0f * b
+                isBluetoothOutput && deepBassMode -> 4.6f * b
+                isBluetoothOutput -> 3.2f * b
+                groundShakerMode -> 4.4f * b
+                deepBassMode -> 3.8f * b
+                else -> 2.2f * b
+            }
+            val postLowBassDb = when {
+                isBluetoothOutput && wooferCoreEnabled -> 3.4f * b
+                groundShakerMode || deepBassMode -> 2.8f * b
+                else -> 1.4f * b
+            }
+            val postUpperBassDb = if (wooferCoreEnabled) 0.8f * b else 0.4f * b
+            val mudCutDb = when {
+                isBluetoothOutput && wooferCoreEnabled -> -2.4f * v
+                isBluetoothOutput -> -1.9f * v
+                else -> -1.3f * v
+            }
+            val midHarmonicDb = when {
+                isBluetoothOutput && wooferCoreEnabled -> (1.9f + 1.8f * p) * v
+                wooferCoreEnabled -> (1.5f + 1.4f * p) * v
+                isBluetoothOutput -> 2.0f * v
+                else -> 1.2f * v
+            }
+            val vocalPresenceDb = when {
+                isBluetoothOutput && wooferCoreEnabled -> (2.6f + 2.0f * p) * v
+                wooferCoreEnabled -> (2.0f + 1.5f * p) * v
+                isBluetoothOutput -> 2.8f * v
+                else -> 1.8f * v
+            }
+            val sibilanceControlDb = 0.6f * v
+            val airSheenDb = when {
+                isBluetoothOutput && wooferCoreEnabled -> (1.7f + 1.3f * p) * v
+                wooferCoreEnabled -> (1.2f + 1.0f * p) * v
+                isBluetoothOutput -> 1.8f * v
+                else -> 1.0f * v
+            }
+
+            val raw = when (bandCount) {
+                8 -> listOf(
+                    PreEqBandSpec(52f, postSubDb),
+                    PreEqBandSpec(84f, postLowBassDb),
+                    PreEqBandSpec(160f, postUpperBassDb),
+                    PreEqBandSpec(325f, mudCutDb),
+                    PreEqBandSpec(1250f, midHarmonicDb),
+                    PreEqBandSpec(3800f, vocalPresenceDb),
+                    PreEqBandSpec(8400f, sibilanceControlDb),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airSheenDb)
+                )
+                6 -> listOf(
+                    PreEqBandSpec(52f, postSubDb),
+                    PreEqBandSpec(84f, postLowBassDb),
+                    PreEqBandSpec(320f, mudCutDb),
+                    PreEqBandSpec(1280f, midHarmonicDb),
+                    PreEqBandSpec(3800f, vocalPresenceDb),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airSheenDb)
+                )
+                else -> listOf(
+                    PreEqBandSpec(74f, (postSubDb * 0.68f + postLowBassDb * 0.32f)),
+                    PreEqBandSpec(320f, mudCutDb),
+                    PreEqBandSpec(3800f, (midHarmonicDb * 0.45f + vocalPresenceDb * 0.55f)),
+                    PreEqBandSpec(HIGH_SHELF_HOLD_HZ, airSheenDb)
+                )
+            }
+            return enforceAscendingCutoffs(raw)
+        }
+
+        private fun enforceAscendingCutoffs(raw: List<PreEqBandSpec>): List<PreEqBandSpec> {
             val sorted = raw.sortedBy { it.cutoffHz }.toMutableList()
             for (i in 1 until sorted.size) {
                 val minAllowed = (sorted[i - 1].cutoffHz + 10f).coerceAtMost(HIGH_SHELF_HOLD_HZ)
@@ -282,10 +405,10 @@ class BassEngine(
 
         /**
          * Computes the 4-band Multi-Band Compressor (MBC) curve for WooferCore 3-Way HAL processing:
-         * - Band 0 (20–95 Hz): dense ported-woofer sustain & sub weight
-         * - Band 1 (95–380 Hz): controlled crossover pocket preventing bass-into-vocal bleed
-         * - Band 2 (380–2200 Hz): articulate midrange body projection
-         * - Band 3 (2200–20000 Hz): far-field vocal throw & open-air sheen
+         * - Band 0 (0–84 Hz): deep, sustained ported-woofer sub bloom (lower cutoff reduces 90 Hz punch)
+         * - Band 1 (84–310 Hz): gentle anti-boom pocket preserving lower vocal chest harmonics
+         * - Band 2 (310–2200 Hz): open, uncompressed mid-harmonic voice projection
+         * - Band 3 (2200–20000 Hz): clear vocal presence & open-air sheen
          */
         fun computeWooferMbcBands(
             boost01: Float,
@@ -295,49 +418,49 @@ class BassEngine(
         ): List<MbcBandSpec> {
             val b = boost01.coerceIn(0f, 1f)
             val p = (projectionPercent / 100f).coerceIn(0f, 1f)
-            val subPost = (if (isBluetoothOutput) 12.8f else 8.2f) * b + if (groundShakerMode) 2.0f * b else 0f
-            val xoverPost = -4.0f * b
-            val midPost = (1.8f + 2.6f * p) * b
-            val vocalPost = (2.9f + 3.1f * p) * b
+            val subPost = (if (isBluetoothOutput) 6.4f else 4.6f) * b + if (groundShakerMode) 1.2f * b else 0f
+            val xoverPost = -1.2f * b
+            val midPost = (2.4f + 2.4f * p) * b
+            val vocalPost = (2.8f + 2.5f * p) * b
             return listOf(
                 MbcBandSpec(
-                    cutoffHz = 95f,
-                    attackMs = 4.2f,
-                    releaseMs = if (groundShakerMode) 185f else 170f,
-                    ratio = 2.9f,
-                    thresholdDb = -18.0f,
-                    kneeWidthDb = 4.0f,
-                    preGainDb = 5.0f * b,
+                    cutoffHz = 84f,
+                    attackMs = 8.0f,
+                    releaseMs = if (groundShakerMode) 225f else 205f,
+                    ratio = 2.15f,
+                    thresholdDb = -16.0f,
+                    kneeWidthDb = 5.0f,
+                    preGainDb = 1.6f * b,
                     postGainDb = subPost
                 ),
                 MbcBandSpec(
-                    cutoffHz = 380f,
-                    attackMs = 8.0f,
-                    releaseMs = 110f,
-                    ratio = 3.2f,
-                    thresholdDb = -20.0f,
-                    kneeWidthDb = 3.5f,
-                    preGainDb = -1.0f * b,
+                    cutoffHz = 310f,
+                    attackMs = 12.0f,
+                    releaseMs = 140f,
+                    ratio = 1.85f,
+                    thresholdDb = -14.5f,
+                    kneeWidthDb = 4.5f,
+                    preGainDb = 0.0f,
                     postGainDb = xoverPost
                 ),
                 MbcBandSpec(
                     cutoffHz = 2200f,
-                    attackMs = 10.0f,
-                    releaseMs = 120f,
-                    ratio = 2.4f,
-                    thresholdDb = -21.0f,
-                    kneeWidthDb = 4.0f,
-                    preGainDb = 0.5f * b,
+                    attackMs = 16.0f,
+                    releaseMs = 135f,
+                    ratio = 1.60f,
+                    thresholdDb = -12.0f,
+                    kneeWidthDb = 5.0f,
+                    preGainDb = 0.8f * b,
                     postGainDb = midPost
                 ),
                 MbcBandSpec(
                     cutoffHz = HIGH_SHELF_HOLD_HZ,
-                    attackMs = 7.0f,
-                    releaseMs = 100f,
-                    ratio = 2.2f,
-                    thresholdDb = -22.0f,
-                    kneeWidthDb = 4.5f,
-                    preGainDb = 0.5f * b,
+                    attackMs = 12.0f,
+                    releaseMs = 115f,
+                    ratio = 1.55f,
+                    thresholdDb = -13.0f,
+                    kneeWidthDb = 5.0f,
+                    preGainDb = 0.6f * b,
                     postGainDb = vocalPost
                 )
             )
@@ -350,10 +473,12 @@ class BassEngine(
         }
 
         /**
-         * Hardware BassBoost strength tuned cleanly per mode and output route:
-         * - Standard: <= 600 (720 on Bluetooth; 620 with DynamicsProcessing)
-         * - Deep Bass mode: <= 940 (960 on Bluetooth; 860 with DynamicsProcessing)
-         * - Ground Shaker mode: <= 1000 (1000 full strength on Bluetooth; 920 with DynamicsProcessing)
+         * Hardware BassBoost strength coordinated with DynamicsProcessing:
+         * Android's native BassBoost is a fixed ~85–100 Hz filter. When DynamicsProcessing is active,
+         * BassBoost is kept restrained (260–420) so the precision 8-band Pre/Post EQ delivers deep
+         * 40–65 Hz weight without turning punchy or saturating the HAL. On Session-0 fallback (without
+         * DynamicsProcessing), BassBoost runs stronger (680–880) for solid physical weight without
+         * triggering OEM hard-clipping at 1000.
          */
         fun computeEffectiveBassBoostStrength(
             boost01: Float,
@@ -365,26 +490,25 @@ class BassEngine(
         ): Short {
             val b = boost01.coerceIn(0f, 1f)
             val cap = when {
-                isBluetoothOutput && dynamicsActive && wooferCoreEnabled -> 960
-                isBluetoothOutput && dynamicsActive && groundShakerMode -> 920
-                isBluetoothOutput && dynamicsActive && deepBassMode -> 920
-                isBluetoothOutput && dynamicsActive -> 680
-                wooferCoreEnabled && isBluetoothOutput -> 1000
-                groundShakerMode && isBluetoothOutput -> 1000
-                groundShakerMode -> 1000
-                deepBassMode && isBluetoothOutput -> 1000
-                deepBassMode -> 940
-                isBluetoothOutput -> 760
+                dynamicsActive && wooferCoreEnabled -> 320
+                dynamicsActive && groundShakerMode -> 400
+                dynamicsActive && deepBassMode -> 360
+                dynamicsActive && isBluetoothOutput -> 300
+                dynamicsActive -> 260
+                wooferCoreEnabled && isBluetoothOutput -> 880
+                groundShakerMode && isBluetoothOutput -> 880
+                groundShakerMode -> 860
+                deepBassMode && isBluetoothOutput -> 820
+                deepBassMode -> 780
+                isBluetoothOutput -> 680
                 else -> MAX_BASS_BOOST_STRENGTH
             }
             return (cap * b).roundToInt().coerceIn(0, cap).toShort()
         }
 
         /**
-         * Maps any hardware Equalizer band [bandMinHz, bandMaxHz] (from getBandFreqRange)
-         * smoothly onto the BassEngine target curve without hardcoding band indexes.
-         * On Bluetooth speakers, anchors deep bass at 44..54 Hz with a tight 95..125 Hz rhythmic body
-         * and deeper 295 Hz anti-mud cut so bass stays loud, deep, and balanced with vocals & drums.
+         * Maps any hardware Equalizer band [bandMinHz, bandMaxHz] smoothly onto a deep,
+         * non-punchy bass curve on Session-0 fallback without dumping mud into 180–400 Hz.
          */
         fun computeFallbackBandGainDb(
             bandMinHz: Float,
@@ -404,71 +528,59 @@ class BassEngine(
             val bandCenter = kotlin.math.sqrt(safeMin * safeMax)
 
             val effCenter = when {
-                isBluetoothOutput && wooferCoreEnabled -> centerHz.coerceIn(28f, 35f)
-                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(30f, 38f)
-                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(36f, 44f)
-                isBluetoothOutput -> centerHz.coerceIn(38f, 18000f)
-                groundShakerMode -> minOf(centerHz, 34f).coerceAtLeast(26f)
-                deepBassMode -> minOf(centerHz, 44f).coerceAtLeast(30f)
+                isBluetoothOutput && wooferCoreEnabled -> centerHz.coerceIn(32f, 44f)
+                isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(34f, 46f)
+                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(38f, 52f)
+                isBluetoothOutput -> centerHz.coerceIn(40f, 18000f)
+                groundShakerMode -> minOf(centerHz, 42f).coerceAtLeast(30f)
+                deepBassMode -> minOf(centerHz, 48f).coerceAtLeast(34f)
                 else -> centerHz
             }
             val mainGain = when {
-                isBluetoothOutput && wooferCoreEnabled -> 15.0f * b
-                isBluetoothOutput && groundShakerMode -> 15.0f * b
-                isBluetoothOutput && deepBassMode -> 15.0f * b
-                isBluetoothOutput -> 12.2f * b
-                groundShakerMode -> 15.0f * b
-                deepBassMode -> 14.5f * b
-                else -> 9.0f * b
+                isBluetoothOutput && wooferCoreEnabled -> 14.2f * b
+                isBluetoothOutput && groundShakerMode -> 13.8f * b
+                isBluetoothOutput && deepBassMode -> 13.0f * b
+                isBluetoothOutput -> 10.6f * b
+                groundShakerMode -> 13.2f * b
+                deepBassMode -> 12.4f * b
+                else -> 8.5f * b
             }
-            val shoulderMul = when {
-                isBluetoothOutput && wooferCoreEnabled -> 2.15f
-                isBluetoothOutput && groundShakerMode -> 2.15f
-                isBluetoothOutput && deepBassMode -> 2.05f
-                groundShakerMode -> 2.6f
-                deepBassMode -> 2.35f
-                else -> 2.2f
-            }
-            val shoulderHz = (effCenter * shoulderMul).coerceIn(effCenter + 12f, 19500f)
+            val shoulderHz = (effCenter * 1.90f).coerceIn(58f, 92f)
             val shoulderGain = when {
-                isBluetoothOutput && wooferCoreEnabled -> 11.4f * b
-                isBluetoothOutput && groundShakerMode -> 10.8f * b
-                isBluetoothOutput && deepBassMode -> 9.6f * b
-                isBluetoothOutput -> mainGain * 0.58f
-                groundShakerMode -> 11.5f * b
-                deepBassMode -> 9.8f * b
-                else -> mainGain * 0.5f
+                isBluetoothOutput && wooferCoreEnabled -> 7.6f * b
+                isBluetoothOutput && groundShakerMode -> 7.2f * b
+                isBluetoothOutput && deepBassMode -> 6.4f * b
+                groundShakerMode -> 6.8f * b
+                deepBassMode -> 6.0f * b
+                else -> mainGain * 0.45f
             }
+            // Keep upper-bass bridge narrow (100–145 Hz) so wide 120–460 Hz bands never turn muddy
+            val isWideLowerMid = safeMin >= 100f && safeMax > 300f
             val bodyBridgeGain = when {
-                isBluetoothOutput && wooferCoreEnabled -> 6.8f * b
-                isBluetoothOutput && groundShakerMode -> 6.0f * b
-                isBluetoothOutput && deepBassMode -> 5.0f * b
-                groundShakerMode -> 7.4f * b
-                deepBassMode -> 5.8f * b
+                isWideLowerMid -> 0f
+                wooferCoreEnabled -> 3.6f * b
+                groundShakerMode -> 3.2f * b
+                deepBassMode -> 2.6f * b
                 else -> 0f
             }
-            val dipHz = if (isBluetoothOutput) 290f else VOCAL_CLEARANCE_HZ
-            // Avoid scooping out a wide 5-band Equalizer's 120..460 Hz punch/body band on Bluetooth speakers;
-            // only apply the 290 Hz mud dip when the band is narrow (e.g. 10-band EQ) or sits above 190 Hz.
-            val applyMudDip = !isBluetoothOutput || (safeMax - safeMin) < 260f || safeMin >= 190f
+            val dipHz = if (isBluetoothOutput) 250f else 285f
             val vocalDipGain = when {
-                !applyMudDip -> 0f
-                isBluetoothOutput && wooferCoreEnabled -> -5.0f * b
-                isBluetoothOutput && groundShakerMode -> -4.6f * b
-                isBluetoothOutput && deepBassMode -> -3.6f * b
-                isBluetoothOutput -> -2.8f * b
-                groundShakerMode -> -2.4f * b
-                deepBassMode -> -2.0f * b
-                else -> -1.5f * b
+                isBluetoothOutput && wooferCoreEnabled -> -2.0f * b
+                isBluetoothOutput && groundShakerMode -> -1.8f * b
+                isBluetoothOutput && deepBassMode -> -1.5f * b
+                isBluetoothOutput -> -1.3f * b
+                groundShakerMode -> -1.4f * b
+                deepBassMode -> -1.3f * b
+                else -> -1.3f * b
             }
             val upperClamp = when {
-                isBluetoothOutput && wooferCoreEnabled -> 15.0f
-                isBluetoothOutput && groundShakerMode -> 15.0f
-                isBluetoothOutput && deepBassMode -> 15.0f
-                isBluetoothOutput -> 12.0f
-                groundShakerMode -> 13.5f
-                deepBassMode -> 13.0f
-                else -> 11.5f
+                isBluetoothOutput && wooferCoreEnabled -> 14.5f
+                isBluetoothOutput && groundShakerMode -> 14.0f
+                isBluetoothOutput && deepBassMode -> 13.5f
+                isBluetoothOutput -> 11.5f
+                groundShakerMode -> 13.2f
+                deepBassMode -> 12.5f
+                else -> 10.5f
             }
 
             fun proximity(targetHz: Float, widthOctaves: Float): Float {
@@ -477,23 +589,22 @@ class BassEngine(
                 return (1.0f - (distOctaves / widthOctaves)).coerceIn(0f, 1f)
             }
 
-            val mainContrib = mainGain * proximity(effCenter, 0.95f)
-            val shoulderContrib = shoulderGain * proximity(shoulderHz, 0.95f)
+            val mainContrib = mainGain * proximity(effCenter, 0.90f)
+            val shoulderContrib = shoulderGain * proximity(shoulderHz, 0.68f)
             val bodyContrib = if (bodyBridgeGain > 0f) {
-                val bodyHz = if (isBluetoothOutput) 135f else 118f
-                bodyBridgeGain * proximity(bodyHz, if (isBluetoothOutput) 0.65f else 0.50f)
+                bodyBridgeGain * proximity(125f, 0.45f)
             } else 0f
-            val dipContrib = vocalDipGain * proximity(dipHz, 0.65f)
+            val dipContrib = vocalDipGain * proximity(dipHz, 0.62f)
 
-            return (mainContrib + shoulderContrib + bodyContrib + dipContrib).coerceIn(-6.0f, upperClamp)
+            return (mainContrib + shoulderContrib + bodyContrib + dipContrib).coerceIn(-5.5f, upperClamp)
         }
 
         /**
-         * Frequency-mapped vocal clarity & instrument balance contour for hardware Equalizer:
-         * - Trims boxy low-mid overlap around 285–310 Hz (only on narrow/upper bands for BT speakers so 5-band punch never hollows out)
-         * - Brings up instruments & vocal warmth around 1.15 kHz
-         * - Projects lead vocals & snare articulation clearly across 2.0–5.0 kHz
-         * - Adds crisp hi-hat, cymbal & acoustic instrument air around 10–12 kHz
+         * Frequency-mapped mid-harmonic voice, vocal clarity & air contour for hardware Equalizer:
+         * - Cleans boxy 230–290 Hz mud even on standard 5-band Android Equalizers
+         * - Lifts mid-harmonic voice & instruments strongly around 900–1,150 Hz
+         * - Projects lead vocals & articulation clearly across 2.0–4.5 kHz
+         * - Adds open acoustic & cymbal air around 10–12 kHz
          */
         fun computeFallbackVocalLiftDb(
             bandMinHz: Float,
@@ -519,47 +630,46 @@ class BassEngine(
                 return (1.0f - (distOctaves / widthOctaves)).coerceIn(0f, 1f)
             }
 
-            val applyMudTrim = !isBluetoothOutput || (safeMax - safeMin) < 260f || safeMin >= 190f
-            val mudFreq = if (isBluetoothOutput && wooferCoreEnabled) 275f else if (isBluetoothOutput) 285f else 310f
+            val mudFreq = if (isBluetoothOutput) 255f else 285f
             val mudBase = when {
-                isBluetoothOutput && wooferCoreEnabled -> -4.4f
-                isBluetoothOutput -> -3.4f
-                else -> -1.8f
+                isBluetoothOutput && wooferCoreEnabled -> -1.9f
+                isBluetoothOutput -> -1.6f
+                wooferCoreEnabled -> -1.5f
+                else -> -1.2f
             }
-            val mudTrim = if (applyMudTrim) {
-                mudBase * b * proximity(mudFreq, 0.55f)
-            } else 0f
+            val mudTrim = mudBase * b * proximity(mudFreq, 0.58f)
+
             val bodyClarityLift = when {
-                wooferCoreEnabled && isBluetoothOutput -> (2.8f + 2.4f * p) * b * proximity(1080f, 0.78f)
-                wooferCoreEnabled -> (1.8f + 1.8f * p) * b * proximity(1080f, 0.74f)
-                isBluetoothOutput -> 2.6f * b * proximity(1150f, 0.70f)
-                else -> 0f
+                wooferCoreEnabled && isBluetoothOutput -> (3.4f + 2.4f * p) * b * proximity(1000f, 0.85f)
+                wooferCoreEnabled -> (2.8f + 2.0f * p) * b * proximity(1000f, 0.85f)
+                isBluetoothOutput -> 3.6f * b * proximity(1050f, 0.80f)
+                else -> 2.4f * b * proximity(1050f, 0.78f)
             }
-            val presenceFreq = if (wooferCoreEnabled) 3050f else if (isBluetoothOutput) 3200f else 3500f
+            val presenceFreq = if (wooferCoreEnabled) 3100f else if (isBluetoothOutput) 3250f else 3500f
             val presenceBase = when {
-                wooferCoreEnabled && isBluetoothOutput -> 4.2f + 2.8f * p
-                wooferCoreEnabled -> 3.2f + 2.0f * p
+                wooferCoreEnabled && isBluetoothOutput -> 4.6f + 2.8f * p
+                wooferCoreEnabled -> 3.8f + 2.2f * p
                 isBluetoothOutput -> 5.4f
-                else -> 3.4f
+                else -> 4.0f
             }
             val presenceLift = if (vocalClarityEnabled || wooferCoreEnabled) {
                 presenceBase * b * proximity(presenceFreq, 1.05f)
             } else 0f
-            val airFreq = if (wooferCoreEnabled) 10200f else if (isBluetoothOutput) 11000f else 12000f
+            val airFreq = if (wooferCoreEnabled) 10500f else 11500f
             val airBase = when {
                 wooferCoreEnabled && isBluetoothOutput -> 3.0f + 2.0f * p
-                wooferCoreEnabled -> 2.0f + 1.4f * p
-                isBluetoothOutput -> 3.8f
-                else -> 2.0f
+                wooferCoreEnabled -> 2.4f + 1.5f * p
+                isBluetoothOutput -> 3.6f
+                else -> 2.4f
             }
             val airLift = airBase * b * proximity(airFreq, 0.90f)
             val upperLimit = when {
                 wooferCoreEnabled && isBluetoothOutput -> 8.2f
-                isBluetoothOutput -> 6.2f
-                wooferCoreEnabled -> 5.8f
-                else -> 4.2f
+                isBluetoothOutput -> 7.2f
+                wooferCoreEnabled -> 6.8f
+                else -> 5.6f
             }
-            return (mudTrim + bodyClarityLift + presenceLift + airLift).coerceIn(-5.0f, upperLimit)
+            return (mudTrim + bodyClarityLift + presenceLift + airLift).coerceIn(-4.5f, upperLimit)
         }
     }
 
@@ -815,8 +925,10 @@ class BassEngine(
 
         if (allowDynamics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val dpResult = createValidatedDynamicsProcessing(sessionId)
-            bundle.dynamics = dpResult?.first
-            bundle.mbcEnabledInHal = dpResult?.second ?: false
+            bundle.dynamics = dpResult?.dp
+            bundle.mbcEnabledInHal = dpResult?.mbcEnabled ?: false
+            bundle.eqBandCount = dpResult?.eqBandCount ?: 8
+            bundle.postEqEnabledInHal = dpResult?.postEqEnabled ?: true
         }
 
         bundle.bassBoost = runCatching {
@@ -824,7 +936,7 @@ class BassEngine(
         }.getOrNull()
 
         // Attach LoudnessEnhancer ONLY on explicit player sessions (sessionId > 0), never on session 0,
-        // so Android 14 global mixes never stall while compatible players gain massive mastering makeup volume.
+        // so Android 14 global mixes never stall while compatible players gain clean makeup lift.
         if (sessionId > 0 && !targetCompatibilityMode) {
             bundle.loudnessEnhancer = runCatching {
                 LoudnessEnhancer(sessionId)
@@ -843,6 +955,13 @@ class BassEngine(
             bundles[sessionId] = bundle
         }
     }
+
+    private data class DpInitResult(
+        val dp: DynamicsProcessing,
+        val mbcEnabled: Boolean,
+        val postEqEnabled: Boolean,
+        val eqBandCount: Int
+    )
 
     private fun cacheEqualizerMetadata(eq: Equalizer, isUserEq: Boolean, bundle: SessionFxBundle) {
         runCatching {
@@ -883,15 +1002,7 @@ class BassEngine(
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-    private fun createValidatedDynamicsProcessing(sessionId: Int): Pair<DynamicsProcessing, Boolean>? {
-        val initialBands = computePreEqBands(
-            boost01 = 0f,
-            centerHz = targetCenterHz,
-            groundShakerMode = targetGroundShakerMode,
-            deepBassMode = targetDeepBassMode,
-            isBluetoothOutput = targetBluetoothSpeaker,
-            wooferCoreEnabled = targetWooferCoreEnabled
-        )
+    private fun createValidatedDynamicsProcessing(sessionId: Int): DpInitResult? {
         val initialMbcBands = computeWooferMbcBands(
             boost01 = 0f,
             projectionPercent = targetWooferProjectionPercent,
@@ -906,101 +1017,127 @@ class BassEngine(
         )
 
         for (variant in variants) {
-            for (useMbc in booleanArrayOf(true, false)) {
-                for (usePostEq in booleanArrayOf(true, false)) {
-                    var candidate: DynamicsProcessing? = null
-                    val ok = runCatching {
-                        val preEq = DynamicsProcessing.Eq(true, true, 4).apply {
-                            for (idx in 0 until 4) {
-                                setBand(idx, DynamicsProcessing.EqBand(true, initialBands[idx].cutoffHz, initialBands[idx].gainDb))
-                            }
-                        }
-                        val mbc = if (useMbc) {
-                            DynamicsProcessing.Mbc(true, targetWooferCoreEnabled, 4).apply {
-                                for (idx in 0 until 4) {
-                                    val s = initialMbcBands[idx]
-                                    setBand(
-                                        idx,
-                                        DynamicsProcessing.MbcBand(
-                                            true,
-                                            s.cutoffHz,
-                                            s.attackMs,
-                                            s.releaseMs,
-                                            s.ratio,
-                                            s.thresholdDb,
-                                            s.kneeWidthDb,
-                                            -60f,
-                                            1f,
-                                            s.preGainDb,
-                                            s.postGainDb
-                                        )
-                                    )
+            for (eqBandCount in intArrayOf(8, 6, 4)) {
+                val initialPreBands = computePreEqBands(
+                    boost01 = 0f,
+                    centerHz = targetCenterHz,
+                    groundShakerMode = targetGroundShakerMode,
+                    deepBassMode = targetDeepBassMode,
+                    isBluetoothOutput = targetBluetoothSpeaker,
+                    wooferCoreEnabled = targetWooferCoreEnabled,
+                    bandCount = eqBandCount,
+                    vocalClarityEnabled = targetVocalClarityEnabled
+                )
+                val initialPostBands = computePostEqBands(
+                    boost01 = 0f,
+                    groundShakerMode = targetGroundShakerMode,
+                    deepBassMode = targetDeepBassMode,
+                    isBluetoothOutput = targetBluetoothSpeaker,
+                    wooferCoreEnabled = targetWooferCoreEnabled,
+                    wooferProjectionPercent = targetWooferProjectionPercent,
+                    vocalClarityEnabled = targetVocalClarityEnabled,
+                    bandCount = eqBandCount
+                )
+                for (useMbc in booleanArrayOf(true, false)) {
+                    for (usePostEq in booleanArrayOf(true, false)) {
+                        var candidate: DynamicsProcessing? = null
+                        val ok = runCatching {
+                            val preEq = DynamicsProcessing.Eq(true, true, eqBandCount).apply {
+                                for (idx in 0 until eqBandCount) {
+                                    setBand(idx, DynamicsProcessing.EqBand(true, initialPreBands[idx].cutoffHz, initialPreBands[idx].gainDb))
                                 }
                             }
-                        } else null
-                        val postEq = if (usePostEq) {
-                            DynamicsProcessing.Eq(true, true, 4).apply {
-                                setBand(0, DynamicsProcessing.EqBand(true, 95f, 0f))
-                                setBand(1, DynamicsProcessing.EqBand(true, 380f, 0f))
-                                setBand(2, DynamicsProcessing.EqBand(true, 4800f, 0f))
-                                setBand(3, DynamicsProcessing.EqBand(true, 20000f, 0f))
+                            val mbc = if (useMbc) {
+                                DynamicsProcessing.Mbc(true, targetWooferCoreEnabled, 4).apply {
+                                    for (idx in 0 until 4) {
+                                        val s = initialMbcBands[idx]
+                                        setBand(
+                                            idx,
+                                            DynamicsProcessing.MbcBand(
+                                                true,
+                                                s.cutoffHz,
+                                                s.attackMs,
+                                                s.releaseMs,
+                                                s.ratio,
+                                                s.thresholdDb,
+                                                s.kneeWidthDb,
+                                                -60f,
+                                                1f,
+                                                s.preGainDb,
+                                                s.postGainDb
+                                            )
+                                        )
+                                    }
+                                }
+                            } else null
+                            val postEq = if (usePostEq) {
+                                DynamicsProcessing.Eq(true, true, eqBandCount).apply {
+                                    for (idx in 0 until eqBandCount) {
+                                        setBand(idx, DynamicsProcessing.EqBand(true, initialPostBands[idx].cutoffHz, initialPostBands[idx].gainDb))
+                                    }
+                                }
+                            } else null
+                            val limiter = DynamicsProcessing.Limiter(
+                                true,
+                                targetProtectionEnabled,
+                                0,
+                                LIMITER_ATTACK_MS,
+                                initialRelease,
+                                LIMITER_RATIO,
+                                targetLimiterThresholdDb,
+                                0f
+                            )
+                            val cfgBuilder = DynamicsProcessing.Config.Builder(
+                                variant,
+                                2,
+                                true,
+                                eqBandCount,
+                                useMbc,
+                                if (useMbc) 4 else 0,
+                                usePostEq,
+                                if (usePostEq) eqBandCount else 0,
+                                true
+                            )
+                                .setInputGainAllChannelsTo(0f)
+                                .setPreEqAllChannelsTo(preEq)
+                                .setLimiterAllChannelsTo(limiter)
+                            if (mbc != null) {
+                                cfgBuilder.setMbcAllChannelsTo(mbc)
                             }
-                        } else null
-                        val limiter = DynamicsProcessing.Limiter(
-                            true,
-                            targetProtectionEnabled,
-                            0,
-                            LIMITER_ATTACK_MS,
-                            initialRelease,
-                            LIMITER_RATIO,
-                            targetLimiterThresholdDb,
-                            0f
-                        )
-                        val cfgBuilder = DynamicsProcessing.Config.Builder(
-                            variant,
-                            2,
-                            true,
-                            4,
-                            useMbc,
-                            if (useMbc) 4 else 0,
-                            usePostEq,
-                            if (usePostEq) 4 else 0,
-                            true
-                        )
-                            .setInputGainAllChannelsTo(0f)
-                            .setPreEqAllChannelsTo(preEq)
-                            .setLimiterAllChannelsTo(limiter)
-                        if (mbc != null) {
-                            cfgBuilder.setMbcAllChannelsTo(mbc)
-                        }
-                        if (postEq != null) {
-                            cfgBuilder.setPostEqAllChannelsTo(postEq)
-                        }
-                        val cfg = cfgBuilder.build()
+                            if (postEq != null) {
+                                cfgBuilder.setPostEqAllChannelsTo(postEq)
+                            }
+                            val cfg = cfgBuilder.build()
 
-                        val dp = createWithPriority { pri -> DynamicsProcessing(pri, sessionId, cfg) }
-                        candidate = dp
-                        // Write all parameters before enabling so the HAL never processes uninitialized bands
-                        dp.setInputGainAllChannelsTo(0f)
-                        dp.setPreEqAllChannelsTo(preEq)
-                        if (mbc != null) {
-                            dp.setMbcAllChannelsTo(mbc)
-                        }
-                        if (postEq != null) {
-                            dp.setPostEqAllChannelsTo(postEq)
-                        }
-                        dp.setLimiterAllChannelsTo(limiter)
-                        dp.enabled = true
-                        // Verify HAL actually accepted and enabled the effect
-                        dp.enabled && dp.hasControl()
-                    }.getOrDefault(false)
+                            val dp = createWithPriority { pri -> DynamicsProcessing(pri, sessionId, cfg) }
+                            candidate = dp
+                            // Write all parameters before enabling so the HAL never processes uninitialized bands
+                            dp.setInputGainAllChannelsTo(0f)
+                            dp.setPreEqAllChannelsTo(preEq)
+                            if (mbc != null) {
+                                dp.setMbcAllChannelsTo(mbc)
+                            }
+                            if (postEq != null) {
+                                dp.setPostEqAllChannelsTo(postEq)
+                            }
+                            dp.setLimiterAllChannelsTo(limiter)
+                            dp.enabled = true
+                            // Verify HAL actually accepted and enabled the effect
+                            dp.enabled && dp.hasControl()
+                        }.getOrDefault(false)
 
-                    if (ok && candidate != null) {
-                        return Pair(candidate, useMbc)
-                    } else {
-                        candidate?.let { dp ->
-                            runCatching { dp.enabled = false }
-                            runCatching { dp.release() }
+                        if (ok && candidate != null) {
+                            return DpInitResult(
+                                dp = candidate,
+                                mbcEnabled = useMbc,
+                                postEqEnabled = usePostEq,
+                                eqBandCount = eqBandCount
+                            )
+                        } else {
+                            candidate?.let { dp ->
+                                runCatching { dp.enabled = false }
+                                runCatching { dp.release() }
+                            }
                         }
                     }
                 }
@@ -1041,37 +1178,48 @@ class BassEngine(
             groundShakerMode = gsMode,
             isBluetoothOutput = btSpeaker
         )
-        // Full BassBoost strength on Bluetooth speakers (no taper) so volume increases never thin out bass.
         val btBassTaper = 1.0f
-        // Post-limiter makeup drives huge, room-filling far-field volume on JBL-class Bluetooth speakers.
+        // Clean post-limiter makeup lift without slamming AudioFlinger into hard clipping
         val dpPostGainDb = if (btSpeaker) {
-            val wooferBonus = if (wooferMode) 4.2f * boost01 else 0f
-            val deepBonus = if (gsMode) 2.2f else if (deepMode) 1.6f else 1.0f
-            (9.8f * boost01 + extraGainDb * 0.64f + wooferBonus + deepBonus).coerceIn(0f, 21.0f)
+            val wooferBonus = if (wooferMode) 2.2f * boost01 else 0f
+            val deepBonus = if (gsMode) 1.4f else if (deepMode) 1.0f else 0.6f
+            (4.8f * boost01 + extraGainDb * 0.44f + wooferBonus + deepBonus).coerceIn(0f, 12.5f)
         } else {
-            val wooferBonus = if (wooferMode) 2.8f * boost01 else 0f
-            (7.8f * boost01 + extraGainDb * 0.64f + wooferBonus + if (gsMode) 2.0f else 0.6f).coerceIn(0f, 17.5f)
+            val wooferBonus = if (wooferMode) 1.6f * boost01 else 0f
+            (3.6f * boost01 + extraGainDb * 0.40f + wooferBonus + if (gsMode) 1.1f else 0.4f).coerceIn(0f, 10.5f)
         }
-        val loudnessMaxMb = when {
-            btSpeaker && wooferMode -> 1950
-            btSpeaker -> 1650
-            wooferMode -> 1550
-            else -> 1350
-        }
-        val loudnessTargetMb = ((extraGainDb * 68f) + (boost01 * 440f) + (if (wooferMode) 320f else 0f) + (if (gsMode) 180f else if (deepMode) 140f else 0f))
-            .roundToInt()
-            .coerceIn(0, loudnessMaxMb)
 
         bundles.values.forEach { bundle ->
             val dp = bundle.dynamics
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dp != null) {
+                val eqBands = bundle.eqBandCount.coerceIn(4, 8)
+                val preEqBands = computePreEqBands(
+                    boost01 = boost01,
+                    centerHz = centerHz,
+                    groundShakerMode = gsMode,
+                    deepBassMode = deepMode,
+                    isBluetoothOutput = btSpeaker,
+                    wooferCoreEnabled = wooferMode,
+                    bandCount = eqBands,
+                    vocalClarityEnabled = targetVocalClarityEnabled
+                )
+                val postEqBands = computePostEqBands(
+                    boost01 = boost01,
+                    groundShakerMode = gsMode,
+                    deepBassMode = deepMode,
+                    isBluetoothOutput = btSpeaker,
+                    wooferCoreEnabled = wooferMode,
+                    wooferProjectionPercent = projPct,
+                    vocalClarityEnabled = targetVocalClarityEnabled,
+                    bandCount = eqBands
+                )
                 val dpOk = runCatching {
                     if (bundle.lastInputGainDb.isNaN() || abs(inputGainDb - bundle.lastInputGainDb) >= 0.05f) {
                         dp.setInputGainAllChannelsTo(inputGainDb)
                         bundle.lastInputGainDb = inputGainDb
                     }
 
-                    for (idx in 0 until 4) {
+                    for (idx in 0 until eqBands) {
                         val spec = preEqBands[idx]
                         val prevCut = bundle.lastBandCutoffs[idx]
                         val prevGain = bundle.lastBandGains[idx]
@@ -1125,59 +1273,22 @@ class BassEngine(
                         bundle.lastMbcBoost = boost01
                     }
 
-                    if (bundle.lastPostEqVocal != targetVocalClarityEnabled ||
-                        bundle.lastPostEqGs != gsMode ||
-                        bundle.lastPostEqDeep != deepMode ||
-                        bundle.lastPostEqBtSpeaker != btSpeaker ||
-                        bundle.lastPostEqWoofer != wooferMode ||
-                        bundle.lastPostEqProj != projPct ||
-                        bundle.lastPostEqBoost.isNaN() ||
-                        abs(boost01 - bundle.lastPostEqBoost) >= 0.015f
-                    ) {
-                        runCatching {
-                            val vScale = if (targetVocalClarityEnabled || wooferMode) boost01 else 0f
-                            val postSubFreq = if (btSpeaker && wooferMode) 40f else if (btSpeaker) 44f else 90f
-                            val postSubDb = when {
-                                btSpeaker && wooferMode && gsMode -> 14.5f * boost01
-                                btSpeaker && wooferMode && deepMode -> 13.5f * boost01
-                                btSpeaker && wooferMode -> 12.5f * boost01
-                                btSpeaker && gsMode -> 12.0f * boost01
-                                btSpeaker && deepMode -> 10.8f * boost01
-                                btSpeaker -> 6.0f * boost01
-                                gsMode -> 8.6f * boost01
-                                deepMode -> 7.6f * boost01
-                                else -> 3.4f * boost01
+                    if (bundle.postEqEnabledInHal) {
+                        for (idx in 0 until eqBands) {
+                            val spec = postEqBands[idx]
+                            val prevCut = bundle.lastPostBandCutoffs[idx]
+                            val prevGain = bundle.lastPostBandGains[idx]
+                            if (prevCut.isNaN() || abs(spec.cutoffHz - prevCut) >= 1.5f ||
+                                prevGain.isNaN() || abs(spec.gainDb - prevGain) >= 0.05f
+                            ) {
+                                dp.setPostEqBandAllChannelsTo(
+                                    idx,
+                                    DynamicsProcessing.EqBand(true, spec.cutoffHz, spec.gainDb)
+                                )
+                                bundle.lastPostBandCutoffs[idx] = spec.cutoffHz
+                                bundle.lastPostBandGains[idx] = spec.gainDb
                             }
-                            val mudFreq = if (btSpeaker) 275f else 380f
-                            val mudCut = if (btSpeaker && wooferMode) -5.6f * vScale else if (btSpeaker) -4.2f * vScale else -1.8f * vScale
-                            val presenceFreq = if (btSpeaker && wooferMode) 2850f else if (btSpeaker) 3150f else 4800f
-                            val presenceDb = if (btSpeaker && wooferMode) {
-                                (3.4f + 2.2f * projScale) * vScale
-                            } else if (btSpeaker) {
-                                3.6f * vScale
-                            } else {
-                                2.2f * vScale
-                            }
-                            val airFreq = if (btSpeaker && wooferMode) 10000f else if (btSpeaker) 10800f else 20000f
-                            val airDb = if (btSpeaker && wooferMode) {
-                                (2.2f + 1.5f * projScale) * vScale
-                            } else if (btSpeaker) {
-                                2.2f * vScale
-                            } else {
-                                1.2f * vScale
-                            }
-                            dp.setPostEqBandAllChannelsTo(0, DynamicsProcessing.EqBand(true, postSubFreq, postSubDb))
-                            dp.setPostEqBandAllChannelsTo(1, DynamicsProcessing.EqBand(true, mudFreq, mudCut))
-                            dp.setPostEqBandAllChannelsTo(2, DynamicsProcessing.EqBand(true, presenceFreq, presenceDb))
-                            dp.setPostEqBandAllChannelsTo(3, DynamicsProcessing.EqBand(true, airFreq, airDb))
                         }
-                        bundle.lastPostEqVocal = targetVocalClarityEnabled
-                        bundle.lastPostEqGs = gsMode
-                        bundle.lastPostEqDeep = deepMode
-                        bundle.lastPostEqBtSpeaker = btSpeaker
-                        bundle.lastPostEqWoofer = wooferMode
-                        bundle.lastPostEqProj = projPct
-                        bundle.lastPostEqBoost = boost01
                     }
 
                     if (bundle.lastLimiterProtection != targetProtectionEnabled ||
@@ -1223,7 +1334,8 @@ class BassEngine(
                 }
             }
 
-            // Hardware BassBoost — full excursion strength on Bluetooth speakers (WooferCore >= Ground Shaker)
+            // Hardware BassBoost — restrained when DynamicsProcessing runs (avoids 90 Hz punch overtaking 45 Hz depth),
+            // fuller on Session-0 fallback without DynamicsProcessing.
             val bassStrength = computeEffectiveBassBoostStrength(
                 boost01 = (boost01 * btBassTaper).coerceIn(0f, 1f),
                 groundShakerMode = gsMode,
@@ -1257,7 +1369,22 @@ class BassEngine(
                 }
             }
 
-            // Mastering LoudnessEnhancer (explicit player sessions > 0 only; never session 0)
+            // Coordinated LoudnessEnhancer (kept gentle when DynamicsProcessing already supplies dpPostGainDb)
+            val loudnessMaxMb = when {
+                bundle.dynamics != null && btSpeaker && wooferMode -> 600
+                bundle.dynamics != null -> 480
+                btSpeaker && wooferMode -> 1100
+                else -> 900
+            }
+            val loudnessTargetMb = if (bundle.dynamics != null) {
+                ((extraGainDb * 28f) + (boost01 * 140f) + (if (wooferMode) 120f else 0f))
+                    .roundToInt()
+                    .coerceIn(0, loudnessMaxMb)
+            } else {
+                ((extraGainDb * 46f) + (boost01 * 280f) + (if (wooferMode) 220f else 0f))
+                    .roundToInt()
+                    .coerceIn(0, loudnessMaxMb)
+            }
             bundle.loudnessEnhancer?.let { le ->
                 runCatching {
                     val shouldEnable = loudnessTargetMb > 0
@@ -1291,38 +1418,32 @@ class BassEngine(
                         .also { bundle.lastFallbackBandsMb = it }
                     val minMb = bundle.fallbackMinMb
                     val maxMb = bundle.fallbackMaxMb
-                    // True subwoofer-to-mid differential on a +/-15 dB hardware EQ:
-                    // Band 0 (30..120 Hz) pins full +15.0 dB, upper-bass punch (120..420 Hz) carries
-                    // thick +10.0..+11.5 dB weight, while mids (420..1800 Hz) stay tucked low (~1.8..3.2 dB)
-                    // and vocal presence (1.8..5.5 kHz) stays crisp (~3.4..4.4 dB). That yields a real
-                    // +12–13 dB sub-to-mid ratio (over 4x cone pressure) so Deep Bass physically shakes
-                    // the speaker while vocals remain clean and intelligible.
                     val cleanVolumeLiftDb = if (btSpeaker && wooferMode) {
-                        (boost01 * (0.2f + 0.35f * projScale)) + (extraGainDb * 0.04f)
+                        (boost01 * (0.4f + 0.5f * projScale)) + (extraGainDb * 0.12f)
                     } else if (btSpeaker) {
-                        (boost01 * 0.15f) + (extraGainDb * 0.03f)
+                        (boost01 * 0.3f) + (extraGainDb * 0.10f)
                     } else {
-                        (boost01 * 0.8f) + (extraGainDb * 0.16f)
+                        (boost01 * 0.6f) + (extraGainDb * 0.16f)
                     }
-                    val maxBassBandDb = 15.0f
+                    val maxBassBandDb = 14.5f
                     val maxUpperBassBandDb = when {
-                        btSpeaker && wooferMode -> 12.6f
-                        btSpeaker && (deepMode || gsMode) -> 12.0f
-                        btSpeaker -> 10.5f
-                        else -> 13.5f
+                        btSpeaker && wooferMode -> 6.5f
+                        btSpeaker && (deepMode || gsMode) -> 5.8f
+                        btSpeaker -> 5.2f
+                        else -> 6.8f
                     }
-                    // Tuck lower-mids tighter so +15 dB sub-bass dominates harder while upper vocal band cuts through clearly
+                    // Open midrange & vocal headroom so mid-harmonic voice and vocals stay clear over deep bass
                     val maxMidBandDb = when {
-                        btSpeaker && wooferMode -> 2.1f
-                        btSpeaker && (deepMode || gsMode) -> 1.4f
-                        btSpeaker -> 1.8f
-                        else -> 4.8f
+                        btSpeaker && wooferMode -> 6.8f
+                        btSpeaker && (deepMode || gsMode) -> 5.6f
+                        btSpeaker -> 5.4f
+                        else -> 6.0f
                     }
                     val maxVocalAirDb = when {
-                        btSpeaker && wooferMode -> 4.8f
-                        btSpeaker && (deepMode || gsMode) -> 3.8f
-                        btSpeaker -> 3.6f
-                        else -> 5.4f
+                        btSpeaker && wooferMode -> 8.2f
+                        btSpeaker && (deepMode || gsMode) -> 7.0f
+                        btSpeaker -> 6.8f
+                        else -> 6.6f
                     }
 
                     for (b in 0 until numBands) {
@@ -1354,35 +1475,23 @@ class BassEngine(
                         val isUpperBass = bandMinHz >= 100f && bandMinHz < 420f
                         val isVocalOrAir = bandMinHz >= 1600f
                         val extraScale = when {
-                            isSubBand -> 0.52f
-                            isUpperBass -> 0.24f
-                            else -> 0.10f
+                            isSubBand -> 0.42f
+                            isUpperBass -> 0.14f
+                            else -> 0.16f
                         }
-                        val totalDb = if (bassDb > 1.0f) {
-                            val cap = if (isUpperBass) maxUpperBassBandDb else maxBassBandDb
-                            // Pin BT Deep Bass, Ground Shaker, and WooferCore sub band to full +15 dB hardware max
-                            val subBoost = if (isSubBand && btSpeaker && (deepMode || gsMode || wooferMode)) {
-                                maxOf(bassDb, 15.0f * boost01)
+                        val totalDb = if (isSubBand) {
+                            val subBoost = if (btSpeaker && (deepMode || gsMode || wooferMode)) {
+                                maxOf(bassDb, 13.8f * boost01)
                             } else {
                                 bassDb
                             }
-                            (subBoost + vocalDeltaDb + eqDb + (extraGainDb * extraScale)).coerceIn(-6.0f, cap)
+                            (subBoost + vocalDeltaDb + eqDb + (extraGainDb * extraScale)).coerceIn(-5.0f, maxBassBandDb)
+                        } else if (isUpperBass) {
+                            (bassDb + vocalDeltaDb + eqDb + (extraGainDb * extraScale)).coerceIn(-5.5f, maxUpperBassBandDb)
                         } else if (isVocalOrAir) {
-                            // Keep upper vocal band crisp and readable right over the overpowering sub
-                            val scaledVocal = vocalDeltaDb * when {
-                                btSpeaker && wooferMode -> 0.72f
-                                btSpeaker && (deepMode || gsMode) -> 0.58f
-                                else -> 0.72f
-                            }
-                            (bassDb + scaledVocal + eqDb + cleanVolumeLiftDb).coerceIn(-6.0f, maxVocalAirDb)
+                            (bassDb + vocalDeltaDb + eqDb + cleanVolumeLiftDb).coerceIn(-4.5f, maxVocalAirDb)
                         } else {
-                            // Tuck midrange down so subwoofer shakes harder with zero mud masking vocals
-                            val scaledMid = vocalDeltaDb * when {
-                                btSpeaker && wooferMode -> 0.38f
-                                btSpeaker && (deepMode || gsMode) -> 0.28f
-                                else -> 0.65f
-                            }
-                            (bassDb + scaledMid + eqDb + cleanVolumeLiftDb).coerceIn(-6.0f, maxMidBandDb)
+                            (bassDb + vocalDeltaDb + eqDb + cleanVolumeLiftDb).coerceIn(-4.5f, maxMidBandDb)
                         }
                         val mb = (totalDb * 100f).roundToInt().coerceIn(minMb, maxMb).toShort()
                         if (prevLevels[b] == Short.MIN_VALUE || abs(mb - prevLevels[b]) >= 25) {
@@ -1506,15 +1615,15 @@ class BassEngine(
         val hasMbc = bundles.values.any { it.dynamics != null && it.mbcEnabledInHal }
         val preBass = if (targetEnabled) {
             when {
-                targetBluetoothSpeaker && targetWooferCoreEnabled && gsMode -> 30.5f * boost
-                targetBluetoothSpeaker && targetWooferCoreEnabled && deepMode -> 28.8f * boost
-                targetBluetoothSpeaker && targetWooferCoreEnabled -> 25.5f * boost
-                targetBluetoothSpeaker && gsMode -> 22.5f * boost
-                targetBluetoothSpeaker && deepMode -> 20.5f * boost
-                targetBluetoothSpeaker -> 15.0f * boost
-                gsMode -> 19.5f * boost
-                deepMode -> 17.5f * boost
-                else -> 9.0f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled && gsMode -> 14.8f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled && deepMode -> 14.0f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled -> 13.0f * boost
+                targetBluetoothSpeaker && gsMode -> 13.2f * boost
+                targetBluetoothSpeaker && deepMode -> 12.2f * boost
+                targetBluetoothSpeaker -> 9.6f * boost
+                gsMode -> 12.2f * boost
+                deepMode -> 11.2f * boost
+                else -> 7.6f * boost
             }
         } else 0f
         val bbStrength = if (targetEnabled) {

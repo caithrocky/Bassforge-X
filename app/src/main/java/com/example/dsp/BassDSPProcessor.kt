@@ -329,27 +329,27 @@ class BassDSPProcessor(
             isDeep -> (cappedShelfGain * 0.42).coerceIn(0.0, 10.2)
             else -> (cappedShelfGain * 0.36).coerceIn(0.0, 8.2)
         }
-        val punchCap = if (btSpk && wc) 14.0 else if (btSpk) 13.5 else 11.5
-        val cappedPunchGain = (rawPunchGain * combinedScale + boosterExtraBassDb * 0.34 * intensity).coerceIn(-3.0, punchCap)
+        val punchCap = if (btSpk && wc) 7.2 else if (btSpk) 6.8 else 6.4
+        val cappedPunchGain = (rawPunchGain * 0.62 * combinedScale + boosterExtraBassDb * 0.18 * intensity).coerceIn(-3.0, punchCap)
 
-        // Synchronize vocal midrange smoothly: carve 290-350Hz mud and lift lead vocals + instruments clearly
+        // Synchronize vocal midrange smoothly: carve 265-350Hz mud and lift lead vocals + instruments clearly
         // above massive deep sub-bass without spiking in quiet solo passages.
         val bassRichness = ((trackedBassLoad - 0.35) / 0.45).coerceIn(0.0, 1.0)
         val vocalBoost = if (state.smartVocalClarity) {
             if (btSpk && bassRichness > 0.25) {
-                (profile.vocalClarityBoostDb * 4.0 * bassRichness * (0.70 + 0.30 * intensity)).coerceIn(1.8, 6.2) +
+                (profile.vocalClarityBoostDb * 4.4 * bassRichness * (0.72 + 0.28 * intensity)).coerceIn(2.2, 6.8) +
                     if (state.nightMode) 0.8 else 0.0
             } else if (bassRichness > 0.35) {
-                (profile.vocalClarityBoostDb * 2.4 * bassRichness * (0.65 + 0.35 * intensity)).coerceIn(0.8, 3.2) +
+                (profile.vocalClarityBoostDb * 2.8 * bassRichness * (0.68 + 0.32 * intensity)).coerceIn(1.2, 3.8) +
                     if (state.nightMode) 0.8 else 0.0
             } else {
-                (if (btSpk) 1.2 else -1.3 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0)) +
+                (if (btSpk) 1.6 else -2.1 * (1.0 - bassRichness * 2.5).coerceIn(0.0, 1.0)) +
                     if (state.nightMode) 0.4 else 0.0
             }
         } else {
-            -1.6 * (1.0 - bassRichness * 0.7).coerceIn(0.2, 1.0)
+            -2.1 * (1.0 - bassRichness * 0.7).coerceIn(0.2, 1.0)
         }
-        val effectiveMudCut = baseMudCut * intensity * (if (state.smartVocalClarity) 1.15 else 1.0)
+        val effectiveMudCut = baseMudCut * intensity * (if (state.smartVocalClarity) 1.10 else 1.0)
 
         return EffectiveDspParams(
             hpfHz = effectiveHpf.toDouble(),
