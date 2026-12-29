@@ -41,11 +41,14 @@ class AudioCompatibilityManager(
     private var lastReportedUsingWoofer: Boolean = false
     @Volatile
     private var lastReportedBtOpt: Boolean = false
+    @Volatile
+    private var lastReportedUsingVirt: Boolean = false
 
     companion object {
         private val UUID_BASS_BOOST: UUID = AudioEffect.EFFECT_TYPE_BASS_BOOST
         private val UUID_EQUALIZER: UUID = AudioEffect.EFFECT_TYPE_EQUALIZER
         private val UUID_LOUDNESS: UUID = AudioEffect.EFFECT_TYPE_LOUDNESS_ENHANCER
+        private val UUID_VIRTUALIZER_FX: UUID = AudioEffect.EFFECT_TYPE_VIRTUALIZER
         private val UUID_DYNAMICS: UUID = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING
         } else {
@@ -76,6 +79,7 @@ class AudioCompatibilityManager(
         val bassDesc = descriptors.firstOrNull { it.type == UUID_BASS_BOOST }
         val eqDesc = descriptors.firstOrNull { it.type == UUID_EQUALIZER }
         val loudDesc = descriptors.firstOrNull { it.type == UUID_LOUDNESS }
+        val virtDesc = descriptors.firstOrNull { it.type == UUID_VIRTUALIZER_FX }
         val dynDesc = descriptors.firstOrNull { it.type == UUID_DYNAMICS }
         val visDesc = descriptors.firstOrNull { it.type == UUID_VISUALIZER }
 
@@ -115,13 +119,27 @@ class AudioCompatibilityManager(
                 attachedToSession = engineState.isActive && bassDesc != null,
                 notes = if (bassDesc != null) {
                     if (engineState.usingDynamicsProcessing) {
-                        "Coordinated sub depth (${engineState.appliedBassBoostStrength}/1000) preventing 90 Hz punch buildup"
+                        "Subwoofer Pro + DP (${engineState.appliedBassBoostStrength}/1000) deep excursion without 90 Hz punch buildup"
                     } else if (engineState.bluetoothOptimized) {
-                        "BT Speaker tuned: deep sub weight (up to 880/1000) without OEM clipping"
+                        "Subwoofer Pro BT tuned: deep sub weight (${engineState.appliedBassBoostStrength}/1000) with high-priority HAL lock"
                     } else {
-                        "Clean deep curve (up to 780 Deep / 860 Ground Shaker)"
+                        "Subwoofer Pro deep curve (up to 960 Deep / 1000 Ground Shaker)"
                     }
                 } else "Missing in device audio_effects.xml"
+            ),
+            EffectCapabilityItem(
+                name = "3D Virtualizer (Subwoofer Stage)",
+                uuid = UUID_VIRTUALIZER_FX.toString(),
+                implementor = virtDesc?.implementor ?: "Not Present",
+                isAvailable = virtDesc != null,
+                attachedToSession = engineState.usingVirtualizer,
+                notes = if (virtDesc != null) {
+                    if (engineState.usingVirtualizer) {
+                        "Active (${engineState.appliedVirtualizerStrength}/1000): anchored centered sub-bass + open 3D vocal stage"
+                    } else {
+                        "Hardware 3D Virtualizer ready for stereo stage widening"
+                    }
+                } else "Not exposed by device audio HAL"
             ),
             EffectCapabilityItem(
                 name = "Graphic Equalizer",
@@ -149,7 +167,7 @@ class AudioCompatibilityManager(
             )
         )
 
-        val anyHalSupported = bassDesc != null || eqDesc != null || dynDesc != null
+        val anyHalSupported = bassDesc != null || eqDesc != null || dynDesc != null || virtDesc != null
         val mode = when {
             engineState.attachedSessions.any { it > 0 } -> AudioProcessingMode.GLOBAL_MIX_EFFECT
             engineState.isActive || halVerifiedOnce -> AudioProcessingMode.GLOBAL_MIX_EFFECT
@@ -203,6 +221,7 @@ class AudioCompatibilityManager(
             loudnessEnhancerSupported = loudDesc != null,
             dynamicsProcessingSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynDesc != null,
             visualizerSupported = visDesc != null,
+            virtualizerSupported = virtDesc != null,
             globalMixAttachable = engineState.isActive,
             effects = items,
             summaryNote = summary
@@ -283,25 +302,29 @@ class AudioCompatibilityManager(
             lastReportedSessionCount != engineState.attachedSessions.size ||
             lastReportedUsingDp != engineState.usingDynamicsProcessing ||
             lastReportedUsingWoofer != engineState.usingWooferCore ||
-            lastReportedBtOpt != engineState.bluetoothOptimized
+            lastReportedBtOpt != engineState.bluetoothOptimized ||
+            lastReportedUsingVirt != engineState.usingVirtualizer
         if (stateSignatureChanged) {
             lastReportedActive = engineState.isActive
             lastReportedSessionCount = engineState.attachedSessions.size
             lastReportedUsingDp = engineState.usingDynamicsProcessing
             lastReportedUsingWoofer = engineState.usingWooferCore
             lastReportedBtOpt = engineState.bluetoothOptimized
+            lastReportedUsingVirt = engineState.usingVirtualizer
             refreshCapabilities()
         }
 
         val appliedBassDb = when {
-            isBluetoothSpeaker && bassState.wooferCoreEnabled && bassState.groundShakerMode -> (14.8f + 7.6f + 6.0f) * boost01
-            isBluetoothSpeaker && bassState.wooferCoreEnabled && isDeepProfile -> (14.0f + 6.4f + 5.4f) * boost01
-            isBluetoothSpeaker && bassState.wooferCoreEnabled -> (13.0f + 6.4f + 5.4f) * boost01
-            isBluetoothSpeaker && bassState.groundShakerMode -> (13.2f + 5.0f) * boost01
-            isBluetoothSpeaker && isDeepProfile -> (12.2f + 4.6f) * boost01
-            isBluetoothSpeaker -> (9.6f + 3.2f) * boost01
-            bassState.groundShakerMode -> (12.2f + 5.8f + 4.4f) * boost01
-            isDeepProfile -> (11.2f + 4.6f + 3.8f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && bassState.groundShakerMode -> (16.2f + 7.6f + 7.0f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled && isDeepProfile -> (15.4f + 6.4f + 6.4f) * boost01
+            isBluetoothSpeaker && bassState.wooferCoreEnabled -> (13.8f + 6.4f + 5.6f) * boost01
+            isBluetoothSpeaker && bassState.groundShakerMode -> (14.8f + 5.8f) * boost01
+            isBluetoothSpeaker && isDeepProfile -> (14.2f + 5.4f) * boost01
+            isBluetoothSpeaker -> (10.2f + 3.4f) * boost01
+            bassState.wooferCoreEnabled && bassState.groundShakerMode -> (14.8f + 5.8f + 5.6f) * boost01
+            bassState.wooferCoreEnabled && isDeepProfile -> (14.0f + 4.6f + 5.6f) * boost01
+            bassState.groundShakerMode -> (13.8f + 5.8f + 5.4f) * boost01
+            isDeepProfile -> (13.2f + 4.6f + 4.8f) * boost01
             else -> (7.6f + 2.2f) * boost01
         }
         val bassLoad = (boost01 * when {

@@ -151,19 +151,19 @@ class WooferCoreProcessor {
             else -> 42.0
         }
         val portGain = when {
-            bt && gs -> 12.6 * b
-            bt -> 11.4 * b
-            gs -> 9.2 * b
-            else -> 7.0 * b
+            bt && gs -> 13.8 * b
+            bt -> 12.6 * b
+            gs -> 10.4 * b
+            else -> 8.2 * b
         }
 
         val kickFreq = when {
-            bt && gs -> 66.0
-            bt -> 70.0
-            else -> 76.0
+            bt && gs -> 64.0
+            bt -> 68.0
+            else -> 74.0
         }
         val kickGain = when {
-            bt && gs -> 4.8 * b
+            bt && gs -> 4.6 * b
             bt -> 4.2 * b
             else -> 3.0 * b
         }
@@ -189,7 +189,7 @@ class WooferCoreProcessor {
         val airGain = ((airBase + airDynamic) * (0.45 + 0.55 * b)).coerceIn(0.0, 5.0)
 
         // Lush warm 2nd/3rd ported-woofer harmonic drive strictly band-limited to <= 165 Hz
-        val harmonicBlend = ((if (bt) 0.62 else 0.42) * b * (if (gs) 1.20 else 1.0)).coerceIn(0.0, 0.76)
+        val harmonicBlend = ((if (bt) 0.68 else 0.48) * b * (if (gs) 1.20 else 1.0)).coerceIn(0.0, 0.82)
 
         return WooferCurveSpec(
             portFreqHz = portFreq,

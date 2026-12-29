@@ -21,6 +21,7 @@ data class AudioCompatibilityReport(
     val loudnessEnhancerSupported: Boolean = false,
     val dynamicsProcessingSupported: Boolean = false,
     val visualizerSupported: Boolean = false,
+    val virtualizerSupported: Boolean = false,
     val globalMixAttachable: Boolean = false,
     val effects: List<EffectCapabilityItem> = emptyList(),
     val summaryNote: String = ""

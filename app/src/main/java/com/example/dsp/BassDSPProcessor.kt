@@ -237,10 +237,10 @@ class BassDSPProcessor(
         val baseShelfFreq = when {
             profile == BassProfile.CUSTOM_BASS -> custom.shelfFreqHz
             btSpk && gs -> state.centerHz.coerceIn(30f, 38f)
-            btSpk && isDeep -> state.centerHz.coerceIn(36f, 44f)
+            btSpk && isDeep -> state.centerHz.coerceIn(34f, 42f)
             btSpk -> state.centerHz.coerceIn(38f, 18000f)
             gs -> minOf(state.centerHz, 34f).coerceAtLeast(26f)
-            isDeep -> minOf(state.centerHz, 46f).coerceAtLeast(30f)
+            isDeep -> minOf(state.centerHz, 42f).coerceAtLeast(28f)
             else -> state.centerHz
         }
         val rawShelfGain = if (profile == BassProfile.CUSTOM_BASS) custom.shelfGainDb else profile.maxShelfGainDb
@@ -293,40 +293,46 @@ class BassDSPProcessor(
             gs -> 8.8
             else -> 0.0
         }
-        val deepBassExtra = if (!gs && !wc && isDeep && btSpk) 4.2 else 0.0
+        val deepBassExtra = when {
+            !gs && !wc && isDeep && btSpk -> 4.6
+            !gs && wc && isDeep && btSpk -> 2.0
+            !gs && isDeep -> 2.6
+            else -> 0.0
+        }
         val boosterExtraBassDb = ((volumeBoosterPercent - 100).coerceIn(0, 100) / 100.0) * (if (btSpk) 10.5 else 7.2)
         val protScale = protectionEngine.getDynamicBassScale()
         val adaptScale = if (state.smartBassAdaptation) adaptiveScale else 1.0
 
         val combinedScale = intensity * nightScale * protScale * adaptScale
         val maxGainCap = when {
-            btSpk && wc && gs -> 41.5
-            btSpk && wc -> 40.0
+            btSpk && wc && gs -> 42.5
+            btSpk && wc -> 40.5
             btSpk && gs -> 39.5
-            btSpk && isDeep -> 36.8
+            btSpk && isDeep -> 38.0
             btSpk -> 33.0
-            gs -> 31.5
+            gs -> 32.0
+            isDeep -> (deviceMaxSafeBassGainDb + 6.5f).coerceAtMost(29.0f).toDouble()
             else -> (deviceMaxSafeBassGainDb + 6.0f).coerceAtMost(27.0f).toDouble()
         }
-        val btGainScale = if (btSpk) 1.16 else 1.0
+        val btGainScale = if (btSpk) 1.18 else 1.0
         val cappedShelfGain = (((rawShelfGain * btGainScale + cinemaShelfExtra + groundShakerExtra + deepBassExtra) * combinedScale) + boosterExtraBassDb * intensity * nightScale)
             .coerceIn(0.0, maxGainCap)
         val subWeightFreq = when {
             btSpk && wc && gs -> 32.0
             btSpk && wc -> 34.0
             btSpk && gs -> 34.0
-            btSpk && isDeep -> 36.0
+            btSpk && isDeep -> 34.0
             gs -> 30.0
-            isDeep -> 36.0
+            isDeep -> 34.0
             else -> state.centerHz.toDouble().coerceIn(34.0, 86.0)
         }
         val subWeightGain = when {
-            btSpk && wc && gs -> (cappedShelfGain * 0.58).coerceIn(0.0, 19.0)
-            btSpk && wc -> (cappedShelfGain * 0.56).coerceIn(0.0, 18.0)
-            btSpk && gs -> (cappedShelfGain * 0.56).coerceIn(0.0, 18.0)
-            btSpk && isDeep -> (cappedShelfGain * 0.52).coerceIn(0.0, 16.0)
-            gs -> (cappedShelfGain * 0.46).coerceIn(0.0, 12.0)
-            isDeep -> (cappedShelfGain * 0.42).coerceIn(0.0, 10.2)
+            btSpk && wc && gs -> (cappedShelfGain * 0.58).coerceIn(0.0, 19.5)
+            btSpk && wc -> (cappedShelfGain * 0.57).coerceIn(0.0, 18.6)
+            btSpk && gs -> (cappedShelfGain * 0.56).coerceIn(0.0, 18.2)
+            btSpk && isDeep -> (cappedShelfGain * 0.56).coerceIn(0.0, 17.2)
+            gs -> (cappedShelfGain * 0.48).coerceIn(0.0, 12.6)
+            isDeep -> (cappedShelfGain * 0.46).coerceIn(0.0, 11.4)
             else -> (cappedShelfGain * 0.36).coerceIn(0.0, 8.2)
         }
         val punchCap = if (btSpk && wc) 7.2 else if (btSpk) 6.8 else 6.4
@@ -478,10 +484,11 @@ class BassDSPProcessor(
                     st.activeProfile == BassProfile.ULTRA_DEEP ||
                     st.activeProfile == BassProfile.CINEMA_BASS
                 val blend = smoothedHarmonicDrive * when {
-                    st.wooferCoreEnabled && st.groundShakerMode -> 0.48
-                    st.wooferCoreEnabled -> 0.44
-                    st.groundShakerMode -> 0.42
-                    isDeepProfile -> 0.38
+                    st.wooferCoreEnabled && st.groundShakerMode -> 0.54
+                    st.wooferCoreEnabled && isDeepProfile -> 0.50
+                    st.wooferCoreEnabled -> 0.46
+                    st.groundShakerMode -> 0.46
+                    isDeepProfile -> 0.44
                     else -> 0.24
                 }
                 outL += harmL * blend

@@ -5,6 +5,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,8 @@ class BassEngine(
         val bluetoothOptimized: Boolean = false,
         val usingWooferCore: Boolean = false,
         val usingMultiBandCompressor: Boolean = false,
+        val usingVirtualizer: Boolean = false,
+        val appliedVirtualizerStrength: Int = 0,
         val isActive: Boolean = false
     )
 
@@ -66,6 +69,7 @@ class BassEngine(
         val sessionId: Int,
         var dynamics: DynamicsProcessing? = null,
         var bassBoost: BassBoost? = null,
+        var virtualizer: Virtualizer? = null,
         var loudnessEnhancer: LoudnessEnhancer? = null,
         var fallbackEqualizer: Equalizer? = null,
         var userEqualizer: Equalizer? = null,
@@ -88,6 +92,8 @@ class BassEngine(
         var lastMbcBoost: Float = Float.NaN,
         var lastBassEnabled: Boolean = false,
         var lastBassStrength: Int = -1,
+        var lastVirtualizerEnabled: Boolean = false,
+        var lastVirtualizerStrength: Int = -1,
         var lastLoudnessEnabled: Boolean = false,
         var lastLoudnessGainMb: Int = -1,
         var lastFallbackEnabled: Boolean = false,
@@ -170,17 +176,17 @@ class BassEngine(
         ): Float {
             val b = boost01.coerceIn(0f, 1f)
             val baseHeadroom = when {
-                isBluetoothOutput && groundShakerMode -> -(4.8f * b)
-                isBluetoothOutput -> -(4.0f * b)
-                groundShakerMode -> -(6.8f * b)
-                else -> -(5.2f * b)
+                isBluetoothOutput && groundShakerMode -> -(2.6f * b)
+                isBluetoothOutput -> -(2.0f * b)
+                groundShakerMode -> -(3.2f * b)
+                else -> -(2.4f * b)
             }
             if (extraVolumeGainDb <= 0f) {
-                return baseHeadroom.coerceIn(-8.0f, 0f)
+                return baseHeadroom.coerceIn(-4.5f, 0f)
             }
             val extraScale = 0.45f
-            val maxCap = if (isBluetoothOutput) 2.4f else 2.0f
-            return (baseHeadroom + extraVolumeGainDb * extraScale).coerceIn(-8.0f, maxCap)
+            val maxCap = if (isBluetoothOutput) 2.8f else 2.4f
+            return (baseHeadroom + extraVolumeGainDb * extraScale).coerceIn(-4.5f, maxCap)
         }
 
         /**
@@ -211,39 +217,41 @@ class BassEngine(
             val b = boost01.coerceIn(0f, 1f)
             val v = if (vocalClarityEnabled || wooferCoreEnabled) b else 0f
             val subEdgeHz = when {
-                groundShakerMode -> centerHz.coerceIn(44f, 52f)
-                deepBassMode || wooferCoreEnabled -> centerHz.coerceIn(48f, 56f)
+                groundShakerMode -> centerHz.coerceIn(40f, 48f)
+                deepBassMode || wooferCoreEnabled -> centerHz.coerceIn(42f, 52f)
                 else -> centerHz.coerceIn(50f, 68f)
             }
             val lowBassEdgeHz = when {
-                groundShakerMode -> (subEdgeHz + 30f).coerceIn(74f, 84f)
-                deepBassMode || wooferCoreEnabled -> (subEdgeHz + 32f).coerceIn(80f, 90f)
+                groundShakerMode -> (subEdgeHz + 30f).coerceIn(72f, 82f)
+                deepBassMode || wooferCoreEnabled -> (subEdgeHz + 32f).coerceIn(76f, 86f)
                 else -> (subEdgeHz + 38f).coerceIn(88f, 120f)
             }
             val subGain = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 14.8f * b
-                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 14.0f * b
-                isBluetoothOutput && wooferCoreEnabled -> 13.0f * b
-                isBluetoothOutput && groundShakerMode -> 13.2f * b
-                isBluetoothOutput && deepBassMode -> 12.2f * b
-                isBluetoothOutput -> 9.6f * b
-                wooferCoreEnabled && groundShakerMode -> 13.0f * b
-                groundShakerMode -> 12.2f * b
-                deepBassMode -> 11.2f * b
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 16.2f * b
+                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 15.4f * b
+                isBluetoothOutput && wooferCoreEnabled -> 13.8f * b
+                isBluetoothOutput && groundShakerMode -> 14.8f * b
+                isBluetoothOutput && deepBassMode -> 14.2f * b
+                isBluetoothOutput -> 10.2f * b
+                wooferCoreEnabled && groundShakerMode -> 14.8f * b
+                wooferCoreEnabled && deepBassMode -> 14.0f * b
+                groundShakerMode -> 13.8f * b
+                deepBassMode -> 13.2f * b
                 else -> 7.6f * b
             }
             val lowBassGain = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 9.8f * b
-                isBluetoothOutput && wooferCoreEnabled -> 9.2f * b
-                isBluetoothOutput && groundShakerMode -> 8.8f * b
-                isBluetoothOutput && deepBassMode -> 8.2f * b
-                groundShakerMode -> 8.2f * b
-                deepBassMode -> 7.6f * b
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 11.2f * b
+                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 10.6f * b
+                isBluetoothOutput && wooferCoreEnabled -> 9.6f * b
+                isBluetoothOutput && groundShakerMode -> 9.8f * b
+                isBluetoothOutput && deepBassMode -> 9.4f * b
+                groundShakerMode -> 9.2f * b
+                deepBassMode -> 8.8f * b
                 else -> 4.8f * b
             }
             val upperBassGain = when {
-                wooferCoreEnabled -> 2.4f * b
-                groundShakerMode || deepBassMode -> 1.8f * b
+                wooferCoreEnabled -> 2.6f * b
+                groundShakerMode || deepBassMode -> 2.0f * b
                 else -> 1.2f * b
             }
             val mudCutGain = when {
@@ -323,18 +331,21 @@ class BassEngine(
             val v = if (vocalClarityEnabled || wooferCoreEnabled) b else 0f
 
             val postSubDb = when {
-                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 6.0f * b
-                isBluetoothOutput && wooferCoreEnabled -> 5.4f * b
-                isBluetoothOutput && groundShakerMode -> 5.0f * b
-                isBluetoothOutput && deepBassMode -> 4.6f * b
-                isBluetoothOutput -> 3.2f * b
-                groundShakerMode -> 4.4f * b
-                deepBassMode -> 3.8f * b
+                isBluetoothOutput && wooferCoreEnabled && groundShakerMode -> 7.0f * b
+                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 6.4f * b
+                isBluetoothOutput && wooferCoreEnabled -> 5.6f * b
+                isBluetoothOutput && groundShakerMode -> 5.8f * b
+                isBluetoothOutput && deepBassMode -> 5.4f * b
+                isBluetoothOutput -> 3.4f * b
+                wooferCoreEnabled && deepBassMode -> 5.6f * b
+                groundShakerMode -> 5.4f * b
+                deepBassMode -> 4.8f * b
                 else -> 2.2f * b
             }
             val postLowBassDb = when {
-                isBluetoothOutput && wooferCoreEnabled -> 3.4f * b
-                groundShakerMode || deepBassMode -> 2.8f * b
+                isBluetoothOutput && wooferCoreEnabled && deepBassMode -> 4.4f * b
+                isBluetoothOutput && wooferCoreEnabled -> 3.8f * b
+                groundShakerMode || deepBassMode -> 3.4f * b
                 else -> 1.4f * b
             }
             val postUpperBassDb = if (wooferCoreEnabled) 0.8f * b else 0.4f * b
@@ -474,11 +485,10 @@ class BassEngine(
 
         /**
          * Hardware BassBoost strength coordinated with DynamicsProcessing:
-         * Android's native BassBoost is a fixed ~85–100 Hz filter. When DynamicsProcessing is active,
-         * BassBoost is kept restrained (260–420) so the precision 8-band Pre/Post EQ delivers deep
-         * 40–65 Hz weight without turning punchy or saturating the HAL. On Session-0 fallback (without
-         * DynamicsProcessing), BassBoost runs stronger (680–880) for solid physical weight without
-         * triggering OEM hard-clipping at 1000.
+         * On Session-0 fallback (no DynamicsProcessing), Subwoofer Pro drives BassBoost all the
+         * way up to 960–1000/1000 for maximum C++ low-shelf subwoofer excursion. When paired with
+         * 8-band DynamicsProcessing, BassBoost contributes deep analog-style weight (640–840)
+         * alongside precision sub-55 Hz Pre/Post EQ.
          */
         fun computeEffectiveBassBoostStrength(
             boost01: Float,
@@ -490,25 +500,49 @@ class BassEngine(
         ): Short {
             val b = boost01.coerceIn(0f, 1f)
             val cap = when {
-                dynamicsActive && wooferCoreEnabled -> 320
-                dynamicsActive && groundShakerMode -> 400
-                dynamicsActive && deepBassMode -> 360
-                dynamicsActive && isBluetoothOutput -> 300
-                dynamicsActive -> 260
-                wooferCoreEnabled && isBluetoothOutput -> 880
-                groundShakerMode && isBluetoothOutput -> 880
-                groundShakerMode -> 860
-                deepBassMode && isBluetoothOutput -> 820
-                deepBassMode -> 780
-                isBluetoothOutput -> 680
+                dynamicsActive && wooferCoreEnabled && groundShakerMode -> 840
+                dynamicsActive && wooferCoreEnabled -> 780
+                dynamicsActive && groundShakerMode -> 800
+                dynamicsActive && deepBassMode -> 740
+                dynamicsActive && isBluetoothOutput -> 640
+                dynamicsActive -> 520
+                wooferCoreEnabled && (isBluetoothOutput || groundShakerMode || deepBassMode) -> 1000
+                groundShakerMode -> 1000
+                deepBassMode && isBluetoothOutput -> 1000
+                deepBassMode -> 960
+                isBluetoothOutput -> 840
                 else -> MAX_BASS_BOOST_STRENGTH
             }
             return (cap * b).roundToInt().coerceIn(0, cap).toShort()
         }
 
         /**
+         * Hardware 3D Virtualizer strength (`android.media.audiofx.Virtualizer`) for Subwoofer Pro
+         * stereo width: opens mids and vocals outward while leaving centered sub-bass cohesive
+         * and deeper-feeling, especially under Deep Bass, WooferCore, and Ground Shaker.
+         */
+        fun computeEffectiveVirtualizerStrength(
+            boost01: Float,
+            groundShakerMode: Boolean = false,
+            deepBassMode: Boolean = false,
+            isBluetoothOutput: Boolean = false,
+            wooferCoreEnabled: Boolean = false
+        ): Short {
+            val b = boost01.coerceIn(0f, 1f)
+            if (b <= 0.001f) return 0
+            val cap = when {
+                wooferCoreEnabled && (groundShakerMode || deepBassMode) -> if (isBluetoothOutput) 640 else 560
+                wooferCoreEnabled -> if (isBluetoothOutput) 580 else 500
+                groundShakerMode -> if (isBluetoothOutput) 560 else 500
+                deepBassMode -> if (isBluetoothOutput) 540 else 480
+                else -> 340
+            }
+            return (cap * b).roundToInt().coerceIn(0, cap).toShort()
+        }
+
+        /**
          * Maps any hardware Equalizer band [bandMinHz, bandMaxHz] smoothly onto a deep,
-         * non-punchy bass curve on Session-0 fallback without dumping mud into 180–400 Hz.
+         * non-punchy subwoofer curve on Session-0 fallback without dumping mud into 180–400 Hz.
          */
         fun computeFallbackBandGainDb(
             bandMinHz: Float,
@@ -530,37 +564,39 @@ class BassEngine(
             val effCenter = when {
                 isBluetoothOutput && wooferCoreEnabled -> centerHz.coerceIn(32f, 44f)
                 isBluetoothOutput && groundShakerMode -> centerHz.coerceIn(34f, 46f)
-                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(38f, 52f)
+                isBluetoothOutput && deepBassMode -> centerHz.coerceIn(36f, 50f)
                 isBluetoothOutput -> centerHz.coerceIn(40f, 18000f)
                 groundShakerMode -> minOf(centerHz, 42f).coerceAtLeast(30f)
-                deepBassMode -> minOf(centerHz, 48f).coerceAtLeast(34f)
+                deepBassMode -> minOf(centerHz, 46f).coerceAtLeast(32f)
                 else -> centerHz
             }
             val mainGain = when {
-                isBluetoothOutput && wooferCoreEnabled -> 14.2f * b
-                isBluetoothOutput && groundShakerMode -> 13.8f * b
-                isBluetoothOutput && deepBassMode -> 13.0f * b
-                isBluetoothOutput -> 10.6f * b
-                groundShakerMode -> 13.2f * b
-                deepBassMode -> 12.4f * b
+                isBluetoothOutput && wooferCoreEnabled -> 14.8f * b
+                isBluetoothOutput && groundShakerMode -> 14.6f * b
+                isBluetoothOutput && deepBassMode -> 14.2f * b
+                isBluetoothOutput -> 11.2f * b
+                wooferCoreEnabled && deepBassMode -> 14.6f * b
+                groundShakerMode -> 14.2f * b
+                deepBassMode -> 13.8f * b
                 else -> 8.5f * b
             }
             val shoulderHz = (effCenter * 1.90f).coerceIn(58f, 92f)
             val shoulderGain = when {
-                isBluetoothOutput && wooferCoreEnabled -> 7.6f * b
-                isBluetoothOutput && groundShakerMode -> 7.2f * b
-                isBluetoothOutput && deepBassMode -> 6.4f * b
-                groundShakerMode -> 6.8f * b
-                deepBassMode -> 6.0f * b
+                isBluetoothOutput && wooferCoreEnabled -> 8.4f * b
+                isBluetoothOutput && groundShakerMode -> 8.0f * b
+                isBluetoothOutput && deepBassMode -> 7.4f * b
+                wooferCoreEnabled && deepBassMode -> 7.8f * b
+                groundShakerMode -> 7.4f * b
+                deepBassMode -> 7.0f * b
                 else -> mainGain * 0.45f
             }
             // Keep upper-bass bridge narrow (100–145 Hz) so wide 120–460 Hz bands never turn muddy
             val isWideLowerMid = safeMin >= 100f && safeMax > 300f
             val bodyBridgeGain = when {
                 isWideLowerMid -> 0f
-                wooferCoreEnabled -> 3.6f * b
-                groundShakerMode -> 3.2f * b
-                deepBassMode -> 2.6f * b
+                wooferCoreEnabled -> 3.8f * b
+                groundShakerMode -> 3.4f * b
+                deepBassMode -> 2.8f * b
                 else -> 0f
             }
             val dipHz = if (isBluetoothOutput) 250f else 285f
@@ -574,12 +610,13 @@ class BassEngine(
                 else -> -1.3f * b
             }
             val upperClamp = when {
-                isBluetoothOutput && wooferCoreEnabled -> 14.5f
-                isBluetoothOutput && groundShakerMode -> 14.0f
-                isBluetoothOutput && deepBassMode -> 13.5f
-                isBluetoothOutput -> 11.5f
-                groundShakerMode -> 13.2f
-                deepBassMode -> 12.5f
+                isBluetoothOutput && wooferCoreEnabled -> 15.0f
+                isBluetoothOutput && groundShakerMode -> 14.8f
+                isBluetoothOutput && deepBassMode -> 14.5f
+                isBluetoothOutput -> 12.0f
+                wooferCoreEnabled && deepBassMode -> 14.8f
+                groundShakerMode -> 14.2f
+                deepBassMode -> 13.8f
                 else -> 10.5f
             }
 
@@ -935,6 +972,10 @@ class BassEngine(
             createWithPriority { pri -> BassBoost(pri, sessionId) }
         }.getOrNull()
 
+        bundle.virtualizer = runCatching {
+            createWithPriority { pri -> Virtualizer(pri, sessionId) }
+        }.getOrNull()
+
         // Attach LoudnessEnhancer ONLY on explicit player sessions (sessionId > 0), never on session 0,
         // so Android 14 global mixes never stall while compatible players gain clean makeup lift.
         if (sessionId > 0 && !targetCompatibilityMode) {
@@ -951,7 +992,7 @@ class BassEngine(
             }.getOrNull()
         }
 
-        if (bundle.dynamics != null || bundle.bassBoost != null || bundle.fallbackEqualizer != null || bundle.loudnessEnhancer != null) {
+        if (bundle.dynamics != null || bundle.bassBoost != null || bundle.virtualizer != null || bundle.fallbackEqualizer != null || bundle.loudnessEnhancer != null) {
             bundles[sessionId] = bundle
         }
     }
@@ -1334,8 +1375,7 @@ class BassEngine(
                 }
             }
 
-            // Hardware BassBoost — restrained when DynamicsProcessing runs (avoids 90 Hz punch overtaking 45 Hz depth),
-            // fuller on Session-0 fallback without DynamicsProcessing.
+            // Hardware BassBoost — Subwoofer Bass Booster Pro low-shelf resonator
             val bassStrength = computeEffectiveBassBoostStrength(
                 boost01 = (boost01 * btBassTaper).coerceIn(0f, 1f),
                 groundShakerMode = gsMode,
@@ -1365,6 +1405,39 @@ class BassEngine(
                         }
                         bb.enabled = false
                         bundle.lastBassEnabled = false
+                    }
+                }
+            }
+
+            // Hardware 3D Virtualizer — anchors centered subwoofer lows while opening stereo stage
+            val virtualizerStrength = computeEffectiveVirtualizerStrength(
+                boost01 = boost01,
+                groundShakerMode = gsMode,
+                deepBassMode = deepMode,
+                isBluetoothOutput = targetBluetoothOutput,
+                wooferCoreEnabled = wooferMode
+            ).toInt()
+            bundle.virtualizer?.let { virt ->
+                runCatching {
+                    val shouldEnable = virtualizerStrength > 0
+                    if (shouldEnable) {
+                        if (!bundle.lastVirtualizerEnabled) {
+                            virt.enabled = true
+                            bundle.lastVirtualizerEnabled = virt.enabled
+                        }
+                        if (virt.strengthSupported &&
+                            (bundle.lastVirtualizerStrength < 0 || abs(virtualizerStrength - bundle.lastVirtualizerStrength) >= 8)
+                        ) {
+                            virt.setStrength(virtualizerStrength.toShort())
+                            bundle.lastVirtualizerStrength = virtualizerStrength
+                        }
+                    } else if (bundle.lastVirtualizerEnabled) {
+                        if (virt.strengthSupported && bundle.lastVirtualizerStrength != 0) {
+                            virt.setStrength(0)
+                            bundle.lastVirtualizerStrength = 0
+                        }
+                        virt.enabled = false
+                        bundle.lastVirtualizerEnabled = false
                     }
                 }
             }
@@ -1425,7 +1498,7 @@ class BassEngine(
                     } else {
                         (boost01 * 0.6f) + (extraGainDb * 0.16f)
                     }
-                    val maxBassBandDb = 14.5f
+                    val maxBassBandDb = if (deepMode || gsMode || wooferMode) 15.0f else 14.5f
                     val maxUpperBassBandDb = when {
                         btSpeaker && wooferMode -> 6.5f
                         btSpeaker && (deepMode || gsMode) -> 5.8f
@@ -1480,8 +1553,8 @@ class BassEngine(
                             else -> 0.16f
                         }
                         val totalDb = if (isSubBand) {
-                            val subBoost = if (btSpeaker && (deepMode || gsMode || wooferMode)) {
-                                maxOf(bassDb, 13.8f * boost01)
+                            val subBoost = if (bandMinHz < 65f && (deepMode || gsMode || wooferMode)) {
+                                maxOf(bassDb, (if (btSpeaker) 14.5f else 13.8f) * boost01)
                             } else {
                                 bassDb
                             }
@@ -1580,6 +1653,11 @@ class BassEngine(
             runCatching { bb.enabled = false }
             runCatching { bb.release() }
         }
+        bundle.virtualizer?.let { virt ->
+            runCatching { if (virt.strengthSupported) virt.setStrength(0) }
+            runCatching { virt.enabled = false }
+            runCatching { virt.release() }
+        }
         bundle.loudnessEnhancer?.let { le ->
             runCatching { le.setTargetGain(0) }
             runCatching { le.enabled = false }
@@ -1606,6 +1684,7 @@ class BassEngine(
         val attachedIds = bundles.keys.toList()
         val hasDp = bundles.values.any { it.dynamics != null }
         val hasFallbackEq = bundles.values.any { it.fallbackEqualizer != null }
+        val hasVirtualizer = bundles.values.any { it.virtualizer != null }
         val boost = if (targetEnabled) currentBoost01 else 0f
         val gsMode = targetEnabled && targetGroundShakerMode
         val deepMode = targetEnabled && targetDeepBassMode
@@ -1615,14 +1694,16 @@ class BassEngine(
         val hasMbc = bundles.values.any { it.dynamics != null && it.mbcEnabledInHal }
         val preBass = if (targetEnabled) {
             when {
-                targetBluetoothSpeaker && targetWooferCoreEnabled && gsMode -> 14.8f * boost
-                targetBluetoothSpeaker && targetWooferCoreEnabled && deepMode -> 14.0f * boost
-                targetBluetoothSpeaker && targetWooferCoreEnabled -> 13.0f * boost
-                targetBluetoothSpeaker && gsMode -> 13.2f * boost
-                targetBluetoothSpeaker && deepMode -> 12.2f * boost
-                targetBluetoothSpeaker -> 9.6f * boost
-                gsMode -> 12.2f * boost
-                deepMode -> 11.2f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled && gsMode -> 16.2f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled && deepMode -> 15.4f * boost
+                targetBluetoothSpeaker && targetWooferCoreEnabled -> 13.8f * boost
+                targetBluetoothSpeaker && gsMode -> 14.8f * boost
+                targetBluetoothSpeaker && deepMode -> 14.2f * boost
+                targetBluetoothSpeaker -> 10.2f * boost
+                targetWooferCoreEnabled && gsMode -> 14.8f * boost
+                targetWooferCoreEnabled && deepMode -> 14.0f * boost
+                gsMode -> 13.8f * boost
+                deepMode -> 13.2f * boost
                 else -> 7.6f * boost
             }
         } else 0f
@@ -1633,6 +1714,15 @@ class BassEngine(
                 deepBassMode = deepMode,
                 isBluetoothOutput = targetBluetoothOutput,
                 dynamicsActive = hasDp,
+                wooferCoreEnabled = targetWooferCoreEnabled
+            ).toInt()
+        } else 0
+        val virtStrength = if (targetEnabled && hasVirtualizer) {
+            computeEffectiveVirtualizerStrength(
+                boost01 = boost,
+                groundShakerMode = gsMode,
+                deepBassMode = deepMode,
+                isBluetoothOutput = targetBluetoothOutput,
                 wooferCoreEnabled = targetWooferCoreEnabled
             ).toInt()
         } else 0
@@ -1648,19 +1738,22 @@ class BassEngine(
             bluetoothOptimized = targetEnabled && targetBluetoothSpeaker,
             usingWooferCore = targetEnabled && targetWooferCoreEnabled,
             usingMultiBandCompressor = hasMbc && targetWooferCoreEnabled,
+            usingVirtualizer = targetEnabled && hasVirtualizer && virtStrength > 0,
+            appliedVirtualizerStrength = virtStrength,
             isActive = targetEnabled && bundles.isNotEmpty()
         )
     }
 
     private inline fun <T> createWithPriority(factory: (Int) -> T): T {
-        return try {
-            factory(10000)
-        } catch (_: Throwable) {
+        val priorities = intArrayOf(Int.MAX_VALUE, 100000, 10000, 100, 0)
+        var lastError: Throwable? = null
+        for (pri in priorities) {
             try {
-                factory(100)
-            } catch (_: Throwable) {
-                factory(0)
+                return factory(pri)
+            } catch (t: Throwable) {
+                lastError = t
             }
         }
+        throw lastError ?: IllegalStateException("AudioEffect creation failed")
     }
 }

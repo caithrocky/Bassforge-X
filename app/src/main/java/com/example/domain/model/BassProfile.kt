@@ -15,16 +15,16 @@ enum class BassProfile(
 ) {
     DEEP_BASS(
         displayName = "Deep Bass",
-        tagLine = "DEFAULT • SUBWOOFER EXTENSION",
-        description = "Ultra-rich, deep and smooth bass with heavy sub-extension, chest-filling weight, and clear vocals.",
-        shelfFreqHz = 52f,
-        maxShelfGainDb = 26.5f,
-        subHarmonicDrive = 0.98f,
-        punchFreqHz = 68f,
-        maxPunchGainDb = 9.2f,
-        mudCutDb = -2.6f,
+        tagLine = "DEFAULT • SUBWOOFER PRO ENGINE",
+        description = "Ultra-rich, deep subwoofer slam with 3D spatial separation, heavy sub-extension, and clear vocals.",
+        shelfFreqHz = 48f,
+        maxShelfGainDb = 28.0f,
+        subHarmonicDrive = 1.0f,
+        punchFreqHz = 64f,
+        maxPunchGainDb = 8.4f,
+        mudCutDb = -2.8f,
         defaultHighPassFloorHz = 20f,
-        vocalClarityBoostDb = 0.9f
+        vocalClarityBoostDb = 1.05f
     ),
     ULTRA_DEEP(
         displayName = "Ultra Deep",
