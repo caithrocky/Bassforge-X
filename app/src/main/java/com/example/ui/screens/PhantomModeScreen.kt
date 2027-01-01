@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.media.AudioManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -52,9 +57,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,22 +99,28 @@ import com.example.phantom.PhantomCapabilityReport
 import com.example.phantom.PhantomGesture
 import com.example.phantom.PhantomGestureClassifier
 import com.example.phantom.PhantomModeController
+import com.example.phantom.PhantomVolumeGestureMath
 import com.example.ui.components.PhantomAnimatedGlyph
+import com.example.ui.components.PhantomHoldChargeRing
+import com.example.ui.components.PhantomVolumeProceduralOverlay
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.MetallicSilver
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Infinix Hot 40i-inspired screen-off music gesture surface.
  * - Starts completely pure black (#000000) with zero permanently visible controls or text.
  * - Brief ~2.5s dim cyan/blue illumination per gesture, smoothly fading back to complete darkness.
  * - Swipe Left: Previous track | Swipe Right: Next track | Swipe Up: Pause | Swipe Down: Resume
- * - Swipe Left: Previous track | Swipe Right: Next track | Swipe Up: Pause | Swipe Down: Resume
- * - Double Tap, Power Button, Back, or Long Press: Immediately disable Phantom Mode.
+ * - Hold 2s & slide vertically (speed-sensitive): Adjust volume | Release: Resumes black mode after 1s
+ * - Double Tap, Power Button, or Back: Immediately disable Phantom Mode.
  * - No permanent wake lock, no permanent notification, restores original brightness on exit.
  */
 @Composable
@@ -122,6 +136,7 @@ fun PhantomModeScreen(
     onMediaNext: () -> Unit,
     onMediaPause: () -> Unit,
     onMediaPlay: () -> Unit,
+    onVolumeChanged: () -> Unit = {},
     onExit: () -> Unit
 ) {
     val overlayState by controller.state.collectAsStateWithLifecycle()
@@ -129,15 +144,31 @@ fun PhantomModeScreen(
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val audioManager = remember(context) {
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
 
     val minSwipePx = with(density) { 80.dp.toPx() }
+    val densityFactor = density.density.coerceAtLeast(1f)
     val currentOnPrev by rememberUpdatedState(onMediaPrev)
     val currentOnNext by rememberUpdatedState(onMediaNext)
     val currentOnPause by rememberUpdatedState(onMediaPause)
     val currentOnPlay by rememberUpdatedState(onMediaPlay)
+    val currentOnVolumeChanged by rememberUpdatedState(onVolumeChanged)
     val currentOnExit by rememberUpdatedState(onExit)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val currentIsUnlocking by rememberUpdatedState(isUnlocking)
+
+    var hasExited by remember { mutableStateOf(false) }
+    val triggerExitOnce: () -> Unit = remember {
+        {
+            if (!hasExited) {
+                hasExited = true
+                currentOnExit()
+            }
+        }
+    }
 
     // System bars, lockscreen visibility, ultra-low brightness & pure-black touch-awake hygiene
     DisposableEffect(view, sleepArmedOnly) {
@@ -182,20 +213,22 @@ fun PhantomModeScreen(
     }
 
     // Briefly lift brightness only while temporary gesture feedback is visible, then dim back to near-black
-    LaunchedEffect(overlayState.isAwake, overlayState.activeGesture) {
+    LaunchedEffect(overlayState.isAwake, overlayState.activeGesture, overlayState.isVolumeGestureActive) {
+        if (hasExited) return@LaunchedEffect
         val window = context.findActivity()?.window ?: return@LaunchedEffect
         val lp = window.attributes
         lp.screenBrightness = when {
             !overlayState.isAwake -> 0.01f
+            overlayState.isVolumeGestureActive -> 0.28f
             overlayState.activeGesture == PhantomGesture.DOUBLE_TAP -> 0.22f
             else -> 0.16f
         }
         window.attributes = lp
     }
 
-    BackHandler { onExit() }
+    BackHandler { triggerExitOnce() }
 
-    val targetAlpha = if (overlayState.isAwake && overlayState.activeGesture != null) 1f else 0f
+    val targetAlpha = if (overlayState.isAwake && overlayState.activeGesture != null && !overlayState.isVolumeGestureActive) 1f else 0f
     val overlayAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = if (targetAlpha > 0f) {
@@ -206,8 +239,29 @@ fun PhantomModeScreen(
         label = "phantomOverlayAlpha"
     )
 
+    val volumeTargetAlpha = if (overlayState.isAwake && overlayState.isVolumeGestureActive) 1f else 0f
+    val volumeOverlayAlpha by animateFloatAsState(
+        targetValue = volumeTargetAlpha,
+        animationSpec = if (volumeTargetAlpha > 0f) {
+            tween(durationMillis = 220, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+        } else {
+            tween(durationMillis = 480, easing = CubicBezierEasing(0.4f, 0f, 0.8f, 1f))
+        },
+        label = "phantomVolumeAlpha"
+    )
+
     var lastTapUpMs by remember { mutableLongStateOf(0L) }
     var lastTapPos by remember { mutableStateOf(Offset.Zero) }
+
+    // 2-second hold + vertical speed-sensitive volume slide state
+    var holdChargeCenter by remember { mutableStateOf(Offset.Zero) }
+    var holdChargeProgress by remember { mutableFloatStateOf(0f) }
+    var volumeFingerDown by remember { mutableStateOf(false) }
+    var volumeFraction by remember { mutableFloatStateOf(0.5f) }
+    var volumeStep by remember { mutableIntStateOf(7) }
+    var maxVolumeStep by remember { mutableIntStateOf(15) }
+    var volumeSignedSpeed by remember { mutableFloatStateOf(0f) }
+    var volumeActivationSeq by remember { mutableLongStateOf(0L) }
 
     val handleGesture: (PhantomGesture) -> Unit = remember(controller) {
         { gesture ->
@@ -236,9 +290,10 @@ fun PhantomModeScreen(
             .fillMaxSize()
             .background(Color.Black)
             .testTag("phantom_screen_root")
-            .pointerInput(minSwipePx, sleepArmedOnly) {
+            .pointerInput(minSwipePx, sleepArmedOnly, densityFactor) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (hasExited) return@awaitEachGesture
                     val lockedAtDown = sleepArmedOnly && PhantomCapabilityProbe.isDeviceLocked(context)
                     val startPos = down.position
                     val downTimeMs = down.uptimeMillis
@@ -246,38 +301,149 @@ fun PhantomModeScreen(
                     var latestTimeMs = downTimeMs
                     var dragged = false
                     var multiTouchOrCancelled = false
+                    var volumeModeActivated = false
+                    var lastVolPos = startPos
+                    var lastVolTimeMs = downTimeMs
+                    var currentMaxVol = 15
+                    var lastAppliedStep = 0
                     val touchSlop = viewConfiguration.touchSlop
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.size > 1) {
-                            multiTouchOrCancelled = true
-                        }
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null) {
-                            multiTouchOrCancelled = true
-                            break
-                        }
-                        latestPos = change.position
-                        latestTimeMs = change.uptimeMillis
-                        if (!dragged && hypot(latestPos.x - startPos.x, latestPos.y - startPos.y) > touchSlop) {
-                            dragged = true
-                        }
-                        if (!change.pressed) {
-                            if (!change.changedToUpIgnoreConsumed()) {
-                                multiTouchOrCancelled = true
+                    holdChargeCenter = startPos
+                    holdChargeProgress = 0f
+
+                    // 2-second hold activation job: vibrates & locks into vertical volume slide while finger stays down
+                    val holdJob = coroutineScope.launch {
+                        val stepMs = 20L
+                        val targetMs = PhantomVolumeGestureMath.HOLD_ACTIVATE_MS
+                        var elapsedMs = 0L
+                        while (true) {
+                            if (dragged || multiTouchOrCancelled || hasExited) {
+                                holdChargeProgress = 0f
+                                return@launch
                             }
-                            break
+                            if (elapsedMs >= targetMs) {
+                                holdChargeProgress = 0f
+                                volumeModeActivated = true
+                                volumeFingerDown = true
+                                volumeSignedSpeed = 0f
+                                lastTapUpMs = 0L
+
+                                val maxV = runCatching {
+                                    audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+                                }.getOrDefault(15).coerceAtLeast(1)
+                                val curV = runCatching {
+                                    audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: (maxV / 2)
+                                }.getOrDefault(maxV / 2).coerceIn(0, maxV)
+                                currentMaxVol = maxV
+                                maxVolumeStep = maxV
+                                volumeStep = curV
+                                lastAppliedStep = curV
+                                volumeFraction = curV.toFloat() / maxV.toFloat()
+                                lastVolPos = latestPos
+                                lastVolTimeMs = latestTimeMs
+                                volumeActivationSeq++
+
+                                context.triggerVolumeActivateVibration()
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                controller.beginVolumeGesture()
+                                return@launch
+                            }
+                            holdChargeProgress = PhantomVolumeGestureMath.computeHoldChargeProgress(elapsedMs)
+                            delay(stepMs)
+                            elapsedMs += stepMs
                         }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size > 1) {
+                                multiTouchOrCancelled = true
+                                holdJob.cancel()
+                                holdChargeProgress = 0f
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                multiTouchOrCancelled = true
+                                holdJob.cancel()
+                                holdChargeProgress = 0f
+                                break
+                            }
+                            val prevPos = latestPos
+                            val prevTimeMs = latestTimeMs
+                            latestPos = change.position
+                            latestTimeMs = change.uptimeMillis
+
+                            if (volumeModeActivated && !multiTouchOrCancelled) {
+                                val dyPx = latestPos.y - prevPos.y
+                                val dtMs = (latestTimeMs - prevTimeMs).coerceAtLeast(4L)
+                                if (kotlin.math.abs(dyPx) > 0.25f) {
+                                    val deltaFrac = PhantomVolumeGestureMath.computeVolumeFractionDelta(
+                                        dyPx = dyPx,
+                                        dtMs = dtMs,
+                                        density = densityFactor
+                                    )
+                                    val nextFrac = (volumeFraction + deltaFrac).coerceIn(0f, 1f)
+                                    volumeFraction = nextFrac
+                                    val speedNorm = PhantomVolumeGestureMath.computeSignedSpeedNormalized(
+                                        dyPx = dyPx,
+                                        dtMs = dtMs,
+                                        density = densityFactor
+                                    )
+                                    volumeSignedSpeed = speedNorm
+                                    val targetStep = (nextFrac * currentMaxVol).roundToInt().coerceIn(0, currentMaxVol)
+                                    if (targetStep != lastAppliedStep) {
+                                        lastAppliedStep = targetStep
+                                        volumeStep = targetStep
+                                        runCatching {
+                                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                                        }
+                                        if (currentHapticsEnabled) {
+                                            context.triggerVolumeTickVibration()
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        currentOnVolumeChanged()
+                                    }
+                                    lastVolPos = latestPos
+                                    lastVolTimeMs = latestTimeMs
+                                } else if (latestTimeMs - lastVolTimeMs > 80L) {
+                                    volumeSignedSpeed = 0f
+                                }
+                            } else if (!dragged && hypot(latestPos.x - startPos.x, latestPos.y - startPos.y) > touchSlop) {
+                                dragged = true
+                                holdJob.cancel()
+                                holdChargeProgress = 0f
+                            }
+
+                            if (!change.pressed) {
+                                if (!change.changedToUpIgnoreConsumed()) {
+                                    multiTouchOrCancelled = true
+                                }
+                                break
+                            }
+                        }
+                    } finally {
+                        holdJob.cancel()
+                        holdChargeProgress = 0f
                     }
 
                     val unlockedMidGesture = currentIsUnlocking() ||
                         (lockedAtDown && !PhantomCapabilityProbe.isDeviceLocked(context))
 
-                    if (unlockedMidGesture || multiTouchOrCancelled) {
+                    if (volumeModeActivated) {
+                        lastTapUpMs = 0L
+                        volumeFingerDown = false
+                        volumeSignedSpeed = 0f
+                        if (unlockedMidGesture) {
+                            triggerExitOnce()
+                        } else {
+                            // Resume normal dark Phantom Mode exactly 1 second after finger release
+                            controller.scheduleVolumeResume(PhantomVolumeGestureMath.RELEASE_RESUME_MS)
+                        }
+                    } else if (unlockedMidGesture || multiTouchOrCancelled) {
                         lastTapUpMs = 0L
                         if (unlockedMidGesture) {
-                            currentOnExit()
+                            triggerExitOnce()
                         }
                     } else if (dragged) {
                         val dx = latestPos.x - startPos.x
@@ -295,32 +461,48 @@ fun PhantomModeScreen(
                         }
                         lastTapUpMs = 0L
                     } else {
-                        val holdMs = latestTimeMs - downTimeMs
-                        if (holdMs >= viewConfiguration.longPressTimeoutMillis) {
+                        val dtSinceLastTap = latestTimeMs - lastTapUpMs
+                        val distFromLastTap = hypot(latestPos.x - lastTapPos.x, latestPos.y - lastTapPos.y)
+                        val maxDoubleTapDist = touchSlop * 4.5f
+                        val maxDoubleTapTimeout = maxOf(viewConfiguration.doubleTapTimeoutMillis, 380L)
+                        if (lastTapUpMs > 0L &&
+                            dtSinceLastTap in 40L..maxDoubleTapTimeout &&
+                            distFromLastTap <= maxDoubleTapDist
+                        ) {
                             lastTapUpMs = 0L
-                            currentOnExit()
-                        } else {
-                            val dtSinceLastTap = latestTimeMs - lastTapUpMs
-                            val distFromLastTap = hypot(latestPos.x - lastTapPos.x, latestPos.y - lastTapPos.y)
-                            val maxDoubleTapDist = touchSlop * 4.5f
-                            if (lastTapUpMs > 0L &&
-                                dtSinceLastTap in 40L..viewConfiguration.doubleTapTimeoutMillis &&
-                                distFromLastTap <= maxDoubleTapDist
-                            ) {
-                                lastTapUpMs = 0L
-                                if (currentHapticsEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                                currentOnExit()
-                            } else {
-                                lastTapUpMs = latestTimeMs
-                                lastTapPos = latestPos
+                            if (currentHapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
+                            triggerExitOnce()
+                        } else {
+                            lastTapUpMs = latestTimeMs
+                            lastTapPos = latestPos
                         }
                     }
                 }
             }
     ) {
+        // Subtle procedural charge ring while holding toward the 2-second volume activation
+        if (holdChargeProgress > 0.005f && !overlayState.isVolumeGestureActive) {
+            PhantomHoldChargeRing(
+                center = holdChargeCenter,
+                progress = holdChargeProgress
+            )
+        }
+
+        // Procedural acoustic volume slide animation (holds active during slide & 1s after release)
+        if (volumeOverlayAlpha > 0.004f) {
+            PhantomVolumeProceduralOverlay(
+                volumeFraction = volumeFraction,
+                volumeStep = volumeStep,
+                maxVolumeStep = maxVolumeStep,
+                signedSpeed = volumeSignedSpeed,
+                isFingerDown = volumeFingerDown,
+                activationSequence = volumeActivationSeq,
+                overlayAlpha = volumeOverlayAlpha
+            )
+        }
+
         // Only draw dimmed elements while waking/fading; pure #000000 black while asleep
         if (overlayAlpha > 0.004f && overlayState.activeGesture != null) {
             val activeGesture = overlayState.activeGesture ?: return@Box
@@ -381,7 +563,7 @@ fun PhantomModeScreen(
                         }
 
                         Surface(
-                            onClick = onExit,
+                            onClick = triggerExitOnce,
                             shape = CircleShape,
                             color = Color(0xFF07111F).copy(alpha = 0.75f),
                             border = BorderStroke(1.dp, MetallicSilver.copy(alpha = 0.25f)),
@@ -439,7 +621,7 @@ fun PhantomModeScreen(
                 // Subtle bottom direction hint ONLY while woken via double-tap
                 if (activeGesture == PhantomGesture.DOUBLE_TAP) {
                     Text(
-                        text = "← Prev   •   → Next   •   ↑ Pause   •   ↓ Play   •   Hold to Exit",
+                        text = "← Prev   •   → Next   •   ↑ Pause   •   ↓ Play   •   Hold 2s: Volume   •   Double Tap: Exit",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
                         color = TextMuted.copy(alpha = 0.65f),
                         textAlign = TextAlign.Center,
@@ -620,4 +802,41 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Suppress("DEPRECATION")
+private fun Context.resolveVibrator(): Vibrator? = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+}.getOrNull()
+
+private fun Context.triggerVolumeActivateVibration() {
+    runCatching {
+        val vib = resolveVibrator() ?: return@runCatching
+        if (!vib.hasVibrator()) return@runCatching
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib.vibrate(VibrationEffect.createOneShot(75L, VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(75L)
+        }
+    }
+}
+
+private fun Context.triggerVolumeTickVibration() {
+    runCatching {
+        val vib = resolveVibrator() ?: return@runCatching
+        if (!vib.hasVibrator()) return@runCatching
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib.vibrate(VibrationEffect.createOneShot(12L, 80))
+        } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(12L)
+        }
+    }
 }

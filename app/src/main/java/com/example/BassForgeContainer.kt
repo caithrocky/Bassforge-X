@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.audio.AudioCompatibilityManager
 import com.example.audio.AudioRoutingManager
 import com.example.audio.AudioSessionReceiver
+import com.example.audio.AudioSplitManager
 import com.example.audio.AudioVisualizer
 import com.example.audio.BassEngine
 import com.example.audio.BluetoothManager
@@ -72,6 +73,7 @@ class BassForgeContainer(context: Context) {
     // 3. Hardware, Routing, Compatibility, Bluetooth, Visualizer
     val audioRoutingManager = AudioRoutingManager(appContext)
     val bluetoothManager = BluetoothManager(appContext, audioRoutingManager)
+    val audioSplitManager = AudioSplitManager(appContext)
     val bassEngine = BassEngine(audioScope)
     val audioCompatibilityManager = AudioCompatibilityManager(bassEngine)
     val audioVisualizer = AudioVisualizer(appContext)
@@ -190,6 +192,7 @@ class BassForgeContainer(context: Context) {
         calibrationToneGenerator.stop()
 
         audioVisualizer.stopExternalVisualizer()
+        audioSplitManager.stop()
         bluetoothManager.stop()
         mediaSessionManager.stopMonitoring()
         audioRoutingManager.stopMonitoring()
@@ -245,15 +248,16 @@ class BassForgeContainer(context: Context) {
                 val systemMusic = runCatching { systemAudioManager?.isMusicActive == true }.getOrDefault(false)
                 val recentlyForeground = audioVisualizer.isUiForeground ||
                     (SystemClock.elapsedRealtime() - lastUiForegroundMs) < 2500L
-                val canWake = PhantomCapabilityProbe.shouldArmSleepPhantom(
-                    isAppOpened = isAppOpened,
-                    sleepTriggerEnabled = phantomSleepTriggerCached,
-                    bassEnabled = bassDspProcessor.state.value.isEnabled,
-                    mediaSessionPlaying = mediaSessionManager.state.value.isPlaying,
-                    systemMusicActive = systemMusic,
-                    inAppForeground = recentlyForeground,
-                    inAppPhantomOpen = isPhantomInAppRoute
-                ) && phantomSensorWakeCached &&
+                val canWake = !isPhantomReentrySuppressed() &&
+                    PhantomCapabilityProbe.shouldArmSleepPhantom(
+                        isAppOpened = isAppOpened,
+                        sleepTriggerEnabled = phantomSleepTriggerCached,
+                        bassEnabled = bassDspProcessor.state.value.isEnabled,
+                        mediaSessionPlaying = mediaSessionManager.state.value.isPlaying,
+                        systemMusicActive = systemMusic,
+                        inAppForeground = recentlyForeground,
+                        inAppPhantomOpen = isPhantomInAppRoute
+                    ) && phantomSensorWakeCached &&
                     (PhantomCapabilityProbe.isDeviceLocked(appContext) || PhantomCapabilityProbe.isDeviceAsleep(appContext))
                 if (canWake) {
                     PhantomGestureActivity.launchForSleep(
@@ -353,6 +357,7 @@ class BassForgeContainer(context: Context) {
                 onOutputRouteChanged(snapshot)
             }
         }
+        audioSplitManager.start()
 
         bluetoothManager.start(
             onNoisyDisconnect = { },
@@ -453,8 +458,16 @@ class BassForgeContainer(context: Context) {
         updatePhantomInactivityMonitoring()
     }
 
-    fun onPhantomDismissed() {
+    fun isPhantomReentrySuppressed(): Boolean =
+        SystemClock.elapsedRealtime() < suppressSleepTriggerUntilMs
+
+    @Suppress("DEPRECATION")
+    fun onPhantomDismissed(
+        exitedByUser: Boolean = false,
+        wakeFromSleep: Boolean = false
+    ) {
         sleepLaunchJob?.cancel()
+        powerResumeJob?.cancel()
         releaseSleepHandoffWakeLock()
         isPhantomActivityShowing = false
         isPhantomInAppRoute = false
@@ -462,7 +475,35 @@ class BassForgeContainer(context: Context) {
         isInactivityPhantomActive = false
         pendingInAppFromInactivity = false
         phantomModeController.reset()
-        updatePhantomInactivityMonitoring()
+        if (exitedByUser || wakeFromSleep) {
+            phantomSensorWakeMonitor?.stop()
+        }
+        if (exitedByUser) {
+            suppressSleepTriggerUntilMs = SystemClock.elapsedRealtime() + 5000L
+            phantomBackgroundTouchWatcher?.detach()
+            phantomInactivityScheduler.pause()
+        }
+        if (wakeFromSleep) {
+            runCatching {
+                releasePowerDismissWakeLock()
+                val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@runCatching
+                powerDismissWakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "BassForgeX:PhantomExitWake"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(1500L)
+                }
+            }
+        }
+        if (exitedByUser || wakeFromSleep) {
+            powerResumeJob = appScope.launch {
+                delay(1500L)
+                updatePhantomInactivityMonitoring()
+            }
+        } else {
+            updatePhantomInactivityMonitoring()
+        }
     }
 
     fun onSleepPhantomPowerOffRequested() {
@@ -610,7 +651,8 @@ class BassForgeContainer(context: Context) {
     }
 
     private fun onPhantomInactivityTimeout() {
-        val shouldTrigger = isInactivityMonitoringEligible() &&
+        val shouldTrigger = !isPhantomReentrySuppressed() &&
+            isInactivityMonitoringEligible() &&
             !isPhantomScreenActive &&
             !PhantomCapabilityProbe.isDeviceAsleep(appContext) &&
             !PhantomCapabilityProbe.isDeviceLocked(appContext)
@@ -674,8 +716,22 @@ class BassForgeContainer(context: Context) {
                 toggleBassEnabled(true)
             }
         }
+        audioSplitManager.updateContext(snapshot, speakerProfileManager.activeProfile.value)
         syncExternalEffectsIfNeeded()
         ensureForegroundServiceIfEnabled()
+    }
+
+    fun setDeviceAudioSplit(deviceKey: String, enabled: Boolean) {
+        appScope.launch {
+            val updated = speakerProfileManager.setDeviceAudioSplit(deviceKey, enabled)
+            val route = audioRoutingManager.activeDevice.value
+            val activeProf = if (updated != null && updated.deviceKey == route.deviceKey) {
+                updated
+            } else {
+                speakerProfileManager.activeProfile.value
+            }
+            audioSplitManager.updateContext(route, activeProf)
+        }
     }
 
     fun applyProfileToEngines(profile: SpeakerProfile) {
@@ -710,6 +766,7 @@ class BassForgeContainer(context: Context) {
             enhancedGainDb = profile.enhancedGainDb,
             volumeBoosterPercent = profile.volumeBoosterPercent
         )
+        audioSplitManager.updateContext(audioRoutingManager.activeDevice.value, profile)
         syncExternalEffectsIfNeeded()
         ensureForegroundServiceIfEnabled()
     }

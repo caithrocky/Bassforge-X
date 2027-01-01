@@ -29,6 +29,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     val calibrationState = container.calibrationToneGenerator.state
 
     val bluetoothState = container.bluetoothManager.state
+    val audioSplitState = container.audioSplitManager.state
     val connectedDevices = container.audioRoutingManager.connectedDevices
     val activeDevice = container.audioRoutingManager.activeDevice
     val compatibilityReport = container.audioCompatibilityManager.report
@@ -95,6 +96,7 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setCompressionAmount(amount: Float) = container.volumeEnhancementEngine.setCompressionAmount(amount)
     fun updateProtectionConfig(config: ProtectionConfig) = container.updateProtectionConfig(config)
     fun resetProtectionCounters() = container.speakerProtectionEngine.resetCounters()
+    fun refreshSystemVolume() = container.volumeEnhancementEngine.refreshSystemVolume()
 
     // --- Calibration / Test Tone ---
     fun playCalibrationTone(freqHz: Float) = container.calibrationToneGenerator.playTestTone(freqHz)
@@ -149,6 +151,10 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
                 container.applyProfileToEngines(reset)
             }
         }
+    }
+
+    fun setDeviceAudioSplit(deviceKey: String, enabled: Boolean) {
+        container.setDeviceAudioSplit(deviceKey, enabled)
     }
 
     // --- Settings ---
@@ -229,8 +235,8 @@ class BassForgeViewModel(application: Application) : AndroidViewModel(applicatio
         container.setPhantomScreenActive(active, fromInactivity = false)
     }
 
-    fun onPhantomDismissed() {
-        container.onPhantomDismissed()
+    fun onPhantomDismissed(exitedByUser: Boolean = true) {
+        container.onPhantomDismissed(exitedByUser = exitedByUser, wakeFromSleep = false)
     }
 
     fun refreshOverlayWatcher() {

@@ -81,6 +81,19 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
         dao.deleteProfile(deviceKey)
     }
 
+    suspend fun setDeviceAudioSplit(deviceKey: String, enabled: Boolean): SpeakerProfile? {
+        val existing = dao.getProfileByKey(deviceKey)?.toDomain() ?: return null
+        val updated = existing.copy(
+            audioSplitEnabled = enabled,
+            lastUsedTimestamp = System.currentTimeMillis()
+        )
+        dao.upsertProfile(updated.toEntity())
+        if (_activeProfile.value.deviceKey == deviceKey) {
+            _activeProfile.value = updated
+        }
+        return updated
+    }
+
     suspend fun resetProfileToRecommended(deviceKey: String): SpeakerProfile? {
         val existing = dao.getProfileByKey(deviceKey)?.toDomain() ?: return null
         val reset = recommendedProfileFor(
@@ -163,7 +176,8 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             wooferCoreEnabled = true,
             wooferProjectionPercent = if (deviceType == OutputDeviceType.BLUETOOTH_SPEAKER) 90 else 72,
             selectedCenterHz = defaultCenterHz,
-            safeHighPassHz = deviceType.recommendedHighPassHz
+            safeHighPassHz = deviceType.recommendedHighPassHz,
+            audioSplitEnabled = false
         )
     }
 
@@ -209,6 +223,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             wooferProjectionPercent = wooferProjectionPercent.coerceIn(0, 100),
             selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
+            audioSplitEnabled = audioSplitEnabled,
             lastUsedTimestamp = lastUsedTimestamp
         )
     }
@@ -244,6 +259,7 @@ class SpeakerProfileManager(private val dao: SpeakerProfileDao) {
             wooferProjectionPercent = wooferProjectionPercent,
             selectedCenterHz = selectedCenterHz,
             safeHighPassHz = safeHighPassHz,
+            audioSplitEnabled = audioSplitEnabled,
             lastUsedTimestamp = lastUsedTimestamp
         )
     }

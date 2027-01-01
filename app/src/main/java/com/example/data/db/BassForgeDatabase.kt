@@ -45,6 +45,7 @@ data class SpeakerProfileEntity(
     val wooferProjectionPercent: Int = 85,
     val selectedCenterHz: Float = 70f,
     val safeHighPassHz: Float,
+    val audioSplitEnabled: Boolean = false,
     val lastUsedTimestamp: Long
 )
 
@@ -68,7 +69,7 @@ interface SpeakerProfileDao {
 
 @Database(
     entities = [SpeakerProfileEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class BassForgeDatabase : RoomDatabase() {
@@ -130,6 +131,12 @@ abstract class BassForgeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE speaker_profiles ADD COLUMN audioSplitEnabled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): BassForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -137,7 +144,7 @@ abstract class BassForgeDatabase : RoomDatabase() {
                     BassForgeDatabase::class.java,
                     "bassforge_x.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build()
                     .also { INSTANCE = it }
             }

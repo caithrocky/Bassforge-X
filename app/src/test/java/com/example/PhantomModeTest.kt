@@ -552,4 +552,144 @@ class PhantomModeTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertTrue("Fingerprint/user unlock must dismiss inactivity PhantomGestureActivity cleanly", inactActivity.isFinishing)
     }
+
+    @Test
+    fun `volume gesture math scales with vertical direction and speed`() {
+        val math = com.example.phantom.PhantomVolumeGestureMath
+
+        val upSlow = math.computeVolumeFractionDelta(dyPx = -60f, dtMs = 100L, density = 2f)
+        val upFast = math.computeVolumeFractionDelta(dyPx = -60f, dtMs = 15L, density = 2f)
+        val downFast = math.computeVolumeFractionDelta(dyPx = 60f, dtMs = 15L, density = 2f)
+
+        assertTrue("Sliding up must increase volume", upSlow > 0f)
+        assertTrue("Faster upward slide must increase more than slow slide", upFast > upSlow)
+        assertTrue("Sliding down must decrease volume", downFast < 0f)
+        assertEquals(upFast, -downFast, 0.0001f)
+
+        assertTrue(math.computeSignedSpeedNormalized(dyPx = -60f, dtMs = 15L, density = 2f) > 0f)
+        assertTrue(math.computeSignedSpeedNormalized(dyPx = 60f, dtMs = 15L, density = 2f) < 0f)
+
+        assertEquals(0f, math.computeHoldChargeProgress(0L), 0.0001f)
+        assertEquals(0f, math.computeHoldChargeProgress(math.CHARGE_SHOW_DELAY_MS - 1L), 0.0001f)
+        assertTrue(math.computeHoldChargeProgress(1200L) in 0.4f..0.6f)
+        assertEquals(1f, math.computeHoldChargeProgress(math.HOLD_ACTIVATE_MS), 0.0001f)
+    }
+
+    @Test
+    fun `controller holds awake during volume gesture and resumes dark 1s after release`() = runTest {
+        val controller = PhantomModeController(scope = this)
+
+        controller.beginVolumeGesture()
+        assertTrue(controller.state.value.isAwake)
+        assertTrue(controller.state.value.isVolumeGestureActive)
+
+        // Remains awake indefinitely while finger is held on screen
+        advanceTimeBy(6000L)
+        runCurrent()
+        assertTrue(controller.state.value.isAwake)
+        assertTrue(controller.state.value.isVolumeGestureActive)
+
+        // Release schedules resume to pure-black Phantom Mode after 1000ms
+        controller.scheduleVolumeResume(1000L)
+        advanceTimeBy(800L)
+        runCurrent()
+        assertTrue(controller.state.value.isAwake)
+
+        advanceTimeBy(250L)
+        runCurrent()
+        assertFalse(controller.state.value.isAwake)
+        assertFalse(controller.state.value.isVolumeGestureActive)
+    }
+
+    @Test
+    fun `phantom screen activates volume overlay after 2s hold adjusts volume on slide and sleeps 1s after release`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val audioManager = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 5, 0)
+        val maxVol = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(10)
+
+        var volumeCallbacks = 0
+        val testScope = TestScope()
+        val controller = PhantomModeController(scope = testScope)
+        composeTestRule.mainClock.autoAdvance = false
+
+        composeTestRule.setContent {
+            BassForgeTheme {
+                PhantomModeScreen(
+                    controller = controller,
+                    capabilityReport = PhantomCapabilityReport(support = PhantomHardwareSupport.OEM_RESTRICTED),
+                    externalMediaState = ExternalMediaSessionState(isPlaying = true, hasActiveSession = true),
+                    bassState = BassEngineState(isEnabled = true),
+                    hapticsEnabled = false,
+                    onMediaPrev = {},
+                    onMediaNext = {},
+                    onMediaPause = {},
+                    onMediaPlay = {},
+                    onVolumeChanged = { volumeCallbacks++ },
+                    onExit = {}
+                )
+            }
+        }
+
+        // Hold down for 2s without moving -> activates procedural volume overlay
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            down(Offset(centerX, centerY))
+        }
+        composeTestRule.mainClock.advanceTimeBy(2200L)
+        testScope.runCurrent()
+        composeTestRule.mainClock.advanceTimeBy(300L)
+        composeTestRule.waitForIdle()
+
+        assertTrue("Volume gesture must activate after 2s hold", controller.state.value.isVolumeGestureActive)
+        composeTestRule.onNodeWithTag("phantom_volume_overlay").assertIsDisplayed()
+
+        // Slide UP without releasing finger -> volume increases
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            moveBy(Offset(0f, -120f), delayMillis = 20L)
+            moveBy(Offset(0f, -120f), delayMillis = 20L)
+        }
+        composeTestRule.mainClock.advanceTimeBy(120L)
+        composeTestRule.waitForIdle()
+
+        val afterUp = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        assertTrue("Sliding up must raise stream volume (was 5, now $afterUp, max=$maxVol)", afterUp > 5)
+        assertTrue("onVolumeChanged callback must fire", volumeCallbacks > 0)
+
+        // Release finger -> stays visible briefly, then resumes pure-black after 1s
+        composeTestRule.onNodeWithTag("phantom_screen_root").performTouchInput {
+            up()
+        }
+        testScope.advanceTimeBy(500L)
+        testScope.runCurrent()
+        assertTrue(controller.state.value.isAwake)
+
+        testScope.advanceTimeBy(600L)
+        testScope.runCurrent()
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        assertFalse(controller.state.value.isAwake)
+        assertFalse(controller.state.value.isVolumeGestureActive)
+    }
+
+    @Test
+    fun `PhantomGestureActivity ignores immediate onNewIntent relaunch after user double-tap exit`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val intent = com.example.phantom.PhantomGestureActivity.createInactivityIntent(context)
+        val actController = org.robolectric.Robolectric.buildActivity(
+            com.example.phantom.PhantomGestureActivity::class.java,
+            intent
+        ).create().start().resume()
+        val activity = actController.get()
+        assertFalse(activity.isFinishing)
+
+        // Simulate user double-tap exit via BassForgeContainer suppression window
+        val app = context as BassForgeApplication
+        app.container.onPhantomDismissed(exitedByUser = true, wakeFromSleep = false)
+        assertTrue("Re-entry must be suppressed right after user exit", app.container.isPhantomReentrySuppressed())
+
+        // Sending a fresh launch intent during the suppression window must immediately finish
+        actController.newIntent(com.example.phantom.PhantomGestureActivity.createSleepIntent(context))
+        assertTrue("Immediate relaunch during exit suppression must finish activity", activity.isFinishing)
+    }
 }
+

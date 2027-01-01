@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.bassforgex.vknzrm"
+    applicationId = "com.aistudio.bassforge.mzkrtw"
     minSdk = 26
     targetSdk = 36
     // CI supplies a monotonically increasing code for every published GitHub release.

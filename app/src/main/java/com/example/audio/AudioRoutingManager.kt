@@ -112,13 +112,24 @@ class AudioRoutingManager(context: Context) {
                 } else {
                     OutputDeviceType.BLUETOOTH_SPEAKER
                 }
-                val stableKey = "bt_${(overrideBtAddr ?: resolvedName).lowercase().replace(Regex("[^a-z0-9]"), "_")}"
+                val hwAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching { info.address }.getOrNull()
+                        ?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" }
+                } else null
+                val matchingOverrideAddr = if (
+                    !overrideBtAddr.isNullOrBlank() &&
+                    (overrideBtName.isNullOrBlank() || overrideBtName.equals(resolvedName, ignoreCase = true))
+                ) {
+                    overrideBtAddr
+                } else null
+                val resolvedAddr = hwAddress ?: matchingOverrideAddr
+                val stableKey = "bt_${(resolvedAddr ?: resolvedName).lowercase().replace(Regex("[^a-z0-9]"), "_")}"
                 AudioDeviceSnapshot(
                     deviceKey = stableKey,
                     deviceName = resolvedName,
                     deviceType = type,
                     isBluetooth = true,
-                    address = overrideBtAddr,
+                    address = resolvedAddr,
                     sampleRates = rates
                 )
             }

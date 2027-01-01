@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Headphones
@@ -40,6 +41,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,8 +53,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audio.AudioSplitState
 import com.example.audio.BluetoothConnectionState
 import com.example.domain.model.AudioDeviceSnapshot
 import com.example.domain.model.OutputDeviceType
@@ -77,6 +82,7 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun DevicesScreen(
     bluetoothState: BluetoothConnectionState,
+    audioSplitState: AudioSplitState = AudioSplitState(),
     connectedDevices: List<AudioDeviceSnapshot>,
     activeDevice: AudioDeviceSnapshot,
     activeProfile: SpeakerProfile,
@@ -88,6 +94,7 @@ fun DevicesScreen(
     onRenameProfile: (String, String) -> Unit,
     onResetProfile: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
+    onToggleDeviceAudioSplit: (deviceKey: String, enabled: Boolean) -> Unit = { _, _ -> },
     onManualOverrideChange: (Boolean) -> Unit,
     onAutoRestoreChange: (Boolean) -> Unit
 ) {
@@ -181,6 +188,101 @@ fun DevicesScreen(
                     checked = manualOverride,
                     onCheckedChange = onManualOverrideChange
                 )
+            }
+        }
+
+        // 1b. Per-Device Call / Media Audio Split Status (active Bluetooth device only)
+        if (activeDevice.isBluetooth) {
+            item {
+                val activeMatchesProfile = activeProfile.deviceKey == activeDevice.deviceKey
+                val splitEnabled = if (activeMatchesProfile) activeProfile.audioSplitEnabled else audioSplitState.isEnabledForActiveDevice
+                val splitPillText = when {
+                    audioSplitState.isSplitCurrentlyActive -> "SPLIT ACTIVE"
+                    splitEnabled -> "SPLIT ARMED"
+                    else -> "OFF"
+                }
+                val splitPillColor = when {
+                    audioSplitState.isSplitCurrentlyActive -> SignalGreen
+                    splitEnabled -> CyanGlow
+                    else -> TextMuted
+                }
+                BassForgePanel(
+                    highlighted = splitEnabled,
+                    accentBorderColor = if (audioSplitState.isSplitCurrentlyActive) SignalGreen else if (splitEnabled) CyanAccent else null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ConsoleRecess)
+                                    .border(1.dp, splitPillColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CallSplit,
+                                    contentDescription = "Audio Split",
+                                    tint = splitPillColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "AUDIO SPLIT",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    ConsoleStatusPill(text = splitPillText, color = splitPillColor)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "${activeDevice.deviceName} only • ${audioSplitState.statusMessage}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (audioSplitState.isSplitCurrentlyActive) SignalGreen else TextSecondary
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = splitEnabled,
+                            onCheckedChange = { checked ->
+                                onToggleDeviceAudioSplit(activeDevice.deviceKey, checked)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBlack,
+                                checkedTrackColor = if (audioSplitState.isSplitCurrentlyActive) SignalGreen else CyanAccent,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ConsoleRecess,
+                                uncheckedBorderColor = CardBorder
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("active_device_audio_split_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Strictly scoped to this device. Other Bluetooth speakers keep normal call routing.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
             }
         }
 
@@ -392,6 +494,64 @@ fun DevicesScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    val isBluetoothProfile = profile.deviceType == OutputDeviceType.BLUETOOTH_SPEAKER ||
+                        profile.deviceType == OutputDeviceType.BLUETOOTH_HEADPHONES
+                    if (isBluetoothProfile) {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(thickness = 1.dp, color = CardBorder)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CallSplit,
+                                    contentDescription = null,
+                                    tint = if (profile.audioSplitEnabled) CyanAccent else TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Call / Media Audio Split",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (profile.audioSplitEnabled) TextPrimary else TextSecondary
+                                    )
+                                    Text(
+                                        text = "Calls on Phone • Media on this speaker",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = profile.audioSplitEnabled,
+                                onCheckedChange = { enabled ->
+                                    onToggleDeviceAudioSplit(profile.deviceKey, enabled)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = CyanAccent,
+                                    uncheckedThumbColor = TextSecondary,
+                                    uncheckedTrackColor = ConsoleRecess,
+                                    uncheckedBorderColor = CardBorder
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("audio_split_switch_${profile.deviceKey}")
+                            )
                         }
                     }
                 }

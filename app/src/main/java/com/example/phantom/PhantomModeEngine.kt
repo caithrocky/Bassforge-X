@@ -417,11 +417,66 @@ object PhantomGestureClassifier {
     }
 }
 
+/**
+ * Pure speed-sensitive volume math for Phantom Mode's 2-second hold + vertical slide gesture.
+ */
+object PhantomVolumeGestureMath {
+    const val HOLD_ACTIVATE_MS = 2000L
+    const val RELEASE_RESUME_MS = 1000L
+    const val CHARGE_SHOW_DELAY_MS = 380L
+    const val DEFAULT_FULL_SWEEP_DP = 250f
+
+    /**
+     * Converts vertical pointer delta (negative dyPx = slide UP = increase volume)
+     * and delta time into a smooth fractional volume change in [-1f, 1f].
+     * Slow drags allow fine precision; fast slides scale up smoothly up to ~3.4x.
+     */
+    fun computeVolumeFractionDelta(
+        dyPx: Float,
+        dtMs: Long,
+        density: Float,
+        fullSweepDp: Float = DEFAULT_FULL_SWEEP_DP
+    ): Float {
+        if (dyPx == 0f || density <= 0f || fullSweepDp <= 0f) return 0f
+        val dyDp = -dyPx / density // positive when sliding up
+        val dtSec = dtMs.coerceIn(4L, 120L) / 1000f
+        val speedDpPerSec = abs(dyDp) / dtSec
+        val speedMultiplier = 0.75f + (speedDpPerSec / 400f).coerceIn(0f, 2.65f)
+        return (dyDp / fullSweepDp) * speedMultiplier
+    }
+
+    /**
+     * Returns signed normalized vertical speed in [-1f, 1f]:
+     * positive = sliding up (louder), negative = sliding down (quieter).
+     */
+    fun computeSignedSpeedNormalized(
+        dyPx: Float,
+        dtMs: Long,
+        density: Float
+    ): Float {
+        if (dyPx == 0f || density <= 0f) return 0f
+        val dyDp = -dyPx / density
+        val dtSec = dtMs.coerceIn(4L, 120L) / 1000f
+        val speedNorm = (abs(dyDp) / dtSec / 850f).coerceIn(0f, 1f)
+        return if (dyDp > 0f) speedNorm else -speedNorm
+    }
+
+    /**
+     * Computes progress [0f..1f] for the subtle pre-activation charge indicator during the 2s hold.
+     */
+    fun computeHoldChargeProgress(elapsedMs: Long): Float {
+        if (elapsedMs < CHARGE_SHOW_DELAY_MS) return 0f
+        return ((elapsedMs - CHARGE_SHOW_DELAY_MS).toFloat() /
+            (HOLD_ACTIVATE_MS - CHARGE_SHOW_DELAY_MS).toFloat()).coerceIn(0f, 1f)
+    }
+}
+
 data class PhantomOverlayState(
     val isAwake: Boolean = false,
     val activeGesture: PhantomGesture? = null,
     val eventSequence: Long = 0L,
-    val displayDurationMs: Long = DEFAULT_DISPLAY_DURATION_MS
+    val displayDurationMs: Long = DEFAULT_DISPLAY_DURATION_MS,
+    val isVolumeGestureActive: Boolean = false
 ) {
     companion object {
         const val DEFAULT_DISPLAY_DURATION_MS = 2500L
@@ -433,6 +488,8 @@ data class PhantomOverlayState(
  * Coordinates Phantom Mode's temporary wake & automatic return-to-black lifecycle.
  * - Starts completely asleep (isAwake = false).
  * - Every new gesture restarts the 2.5s (2.8s for double-tap wake) visibility timer cleanly.
+ * - Holds awake continuously while the 2s volume slide gesture is active, then resumes
+ *   pure-black Phantom Mode 1 second after finger release.
  * - Never keeps the display illuminated permanently.
  */
 class PhantomModeController(
@@ -453,12 +510,37 @@ class PhantomModeController(
             isAwake = true,
             activeGesture = gesture,
             eventSequence = nextSeq,
-            displayDurationMs = duration
+            displayDurationMs = duration,
+            isVolumeGestureActive = false
         )
         sleepJob = scope.launch {
             delay(duration)
             _state.value = _state.value.copy(
-                isAwake = false
+                isAwake = false,
+                isVolumeGestureActive = false
+            )
+        }
+    }
+
+    fun beginVolumeGesture() {
+        sleepJob?.cancel()
+        sleepJob = null
+        val nextSeq = _state.value.eventSequence + 1L
+        _state.value = _state.value.copy(
+            isAwake = true,
+            activeGesture = null,
+            eventSequence = nextSeq,
+            isVolumeGestureActive = true
+        )
+    }
+
+    fun scheduleVolumeResume(delayMs: Long = PhantomVolumeGestureMath.RELEASE_RESUME_MS) {
+        sleepJob?.cancel()
+        sleepJob = scope.launch {
+            delay(delayMs)
+            _state.value = _state.value.copy(
+                isAwake = false,
+                isVolumeGestureActive = false
             )
         }
     }
@@ -466,7 +548,7 @@ class PhantomModeController(
     fun sleepNow() {
         sleepJob?.cancel()
         sleepJob = null
-        _state.value = _state.value.copy(isAwake = false)
+        _state.value = _state.value.copy(isAwake = false, isVolumeGestureActive = false)
     }
 
     fun reset() {

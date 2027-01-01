@@ -43,5 +43,6 @@ data class SpeakerProfile(
     val wooferProjectionPercent: Int = 85,
     val selectedCenterHz: Float = 55f,
     val safeHighPassHz: Float = deviceType.recommendedHighPassHz,
+    val audioSplitEnabled: Boolean = false,
     val lastUsedTimestamp: Long = System.currentTimeMillis()
 )

@@ -41,6 +41,8 @@ class PhantomGestureActivity : ComponentActivity() {
     private var createdAtMs = 0L
     private var dismissedByPower = false
     private var dismissNotified = false
+    private var exitedByUser = false
+    private var exitedAtMs = 0L
     private var wasKeyguardLocked = false
     private var hasHadWindowFocus = false
     @Volatile
@@ -150,13 +152,23 @@ class PhantomGestureActivity : ComponentActivity() {
                     onMediaNext = { container.mediaSessionManager.skipToNext() },
                     onMediaPause = { container.mediaSessionManager.pause() },
                     onMediaPlay = { container.mediaSessionManager.play() },
+                    onVolumeChanged = { container.volumeEnhancementEngine.refreshSystemVolume() },
                     onExit = {
+                        exitedByUser = true
+                        exitedAtMs = android.os.SystemClock.elapsedRealtime()
                         dismissNotified = true
+                        val wasFromSleep = !isFromInactivity
                         container.phantomModeController.reset()
                         releaseBriefWakeLock()
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        val lp = window.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = lp
                         if (!dismissedByPower) {
-                            container.onPhantomDismissed()
+                            container.onPhantomDismissed(
+                                exitedByUser = true,
+                                wakeFromSleep = wasFromSleep
+                            )
                         }
                         finish()
                     }
@@ -167,12 +179,23 @@ class PhantomGestureActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val container = (applicationContext as? BassForgeApplication)?.container
+        val sinceExitMs = android.os.SystemClock.elapsedRealtime() - exitedAtMs
+        if (exitedByUser && sinceExitMs < 5000L) {
+            finish()
+            return
+        }
+        if (container?.isPhantomReentrySuppressed() == true) {
+            finish()
+            return
+        }
         setIntent(intent)
         createdAtMs = android.os.SystemClock.elapsedRealtime()
         dismissedByPower = false
         dismissNotified = false
+        exitedByUser = false
         applyLaunchIntentFlags(intent)
-        (applicationContext as? BassForgeApplication)?.container?.setPhantomScreenActive(
+        container?.setPhantomScreenActive(
             active = true,
             fromInactivity = isFromInactivity
         )
@@ -204,6 +227,7 @@ class PhantomGestureActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (exitedByUser || isFinishing) return
         if (updateLockStateAndDismissIfUnlocked()) return
         (applicationContext as? BassForgeApplication)?.container?.setPhantomScreenActive(true, fromInactivity = isFromInactivity)
     }

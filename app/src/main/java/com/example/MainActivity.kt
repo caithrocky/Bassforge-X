@@ -147,6 +147,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
     val protectionTelemetry by vm.protectionTelemetry.collectAsStateWithLifecycle()
     val calibrationState by vm.calibrationState.collectAsStateWithLifecycle()
     val bluetoothState by vm.bluetoothState.collectAsStateWithLifecycle()
+    val audioSplitState by vm.audioSplitState.collectAsStateWithLifecycle()
     val connectedDevices by vm.connectedDevices.collectAsStateWithLifecycle()
     val activeDevice by vm.activeDevice.collectAsStateWithLifecycle()
     val activeProfile by vm.activeSpeakerProfile.collectAsStateWithLifecycle()
@@ -414,8 +415,9 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onMediaNext = vm::externalNext,
                             onMediaPause = vm::externalPause,
                             onMediaPlay = vm::externalPlay,
+                            onVolumeChanged = vm::refreshSystemVolume,
                             onExit = {
-                                vm.onPhantomDismissed()
+                                vm.onPhantomDismissed(exitedByUser = true)
                                 navController.popBackStack()
                             }
                         )
@@ -436,6 +438,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                     composable(BassForgeRoute.DEVICES.route) {
                         DevicesScreen(
                             bluetoothState = bluetoothState,
+                            audioSplitState = audioSplitState,
                             connectedDevices = connectedDevices,
                             activeDevice = activeDevice,
                             activeProfile = activeProfile,
@@ -447,6 +450,7 @@ fun BassForgeRootApp(vm: BassForgeViewModel = viewModel()) {
                             onRenameProfile = vm::renameProfile,
                             onResetProfile = vm::resetProfile,
                             onDeleteProfile = vm::deleteProfile,
+                            onToggleDeviceAudioSplit = vm::setDeviceAudioSplit,
                             onManualOverrideChange = vm::setManualOverride,
                             onAutoRestoreChange = vm::setAutoRestoreSpeakerProfile
                         )
